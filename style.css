@@ -1348,6 +1348,522 @@ button:disabled {
   box-shadow: 0 0 10px rgba(255, 148, 86, 0.32);
 }
 
+/* ==========================================================================
+   Sprint 27 — Illuminated Nordic Parchment UI Kit & 24 Job/Spoils Icons
+   ========================================================================== */
+
+/* Carved Dragon-Knotwork Portrait Medallion */
+.portrait-medallion {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 3px 6px rgba(18, 10, 4, 0.55));
+}
+
+.portrait-medallion .portrait-art {
+  width: 78%;
+  height: 78%;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 6px;
+  image-rendering: auto;
+  display: block;
+  background: #1a120b;
+}
+
+.portrait-medallion .portrait-frame-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  image-rendering: auto;
+  z-index: 2;
+}
+
+.roster-card .portrait-medallion {
+  width: 46px;
+  height: 46px;
+}
+
+/* Circular Runestone Job Crest Icon */
+.job-crest-icon {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 50%;
+  filter: drop-shadow(0 2px 4px rgba(18, 10, 4, 0.55));
+  image-rendering: auto;
+}
+
+.job-card .job-crest-icon {
+  width: 36px;
+  height: 36px;
+}
+
+/* Crisp Spoils, Bag & Equipment PNG Icon */
+.spoil-icon-img {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 3px 6px rgba(18, 10, 4, 0.48));
+  image-rendering: auto;
+}
+
+#sub-menu-list .spoil-icon-img {
+  width: 26px;
+  height: 26px;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+.bag-item .spoil-icon-img,
+.equip-slot .spoil-icon-img {
+  width: 36px;
+  height: 36px;
+}
+
+/* Wax Seal Stamp (Victory & Mastered Jobs) */
+.wax-seal-stamp {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 3px 6px rgba(24, 6, 6, 0.55));
+  pointer-events: none;
+  image-rendering: auto;
+}
+
+.job-card .wax-seal-stamp {
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+}
+
+/* Inline Party Bag Icon on HUD Button */
+#btn-bag-use {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.bag-btn-icon {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  vertical-align: middle;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+  image-rendering: auto;
+}
+
+/* Illuminated Nordic Parchment Theme for Major Modals */
+#party-overlay .party-box,
+#party-modal .party-box,
+#draft-overlay .draft-box,
+#relic-overlay .draft-box,
+#boon-overlay .draft-box,
+#end-overlay .end-box,
+#compendium-overlay .party-box,
+#compendium-modal .party-box {
+  background:
+    linear-gradient(180deg, rgba(246, 234, 204, 0.93) 0%, rgba(235, 217, 178, 0.95) 55%, rgba(222, 198, 152, 0.96) 100%),
+    url('./assets/ui/panel_wide.png') center / 100% 100% no-repeat;
+  background-color: #efe0be;
+  border: 2px solid #8c6232 !important;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 248, 228, 0.62),
+    inset 0 0 0 4px rgba(138, 96, 46, 0.32),
+    inset 0 0 28px rgba(124, 82, 34, 0.22),
+    0 0 0 2px #2b1a0c,
+    0 18px 46px rgba(4, 3, 2, 0.82) !important;
+  color: #24160c;
+  backdrop-filter: none;
+}
+
+/* Crimson Heraldic Ribbon Headers Inside Parchment Modals */
+#party-overlay .party-header h2,
+#party-modal .party-header h2,
+#draft-overlay .draft-box h2,
+#relic-overlay .draft-box h2,
+#boon-overlay .draft-box h2,
+#end-overlay .end-box h2,
+#compendium-overlay .party-header h2,
+#compendium-modal .party-header h2 {
+  background: url('./assets/ui/banner_crimson.png') center / 100% 100% no-repeat;
+  background-color: #6b1d24;
+  color: #fff4d6 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+  padding: 6px 20px;
+  border-radius: 3px;
+  display: inline-block;
+  letter-spacing: 1.2px;
+}
+
+#draft-overlay .crest,
+#relic-overlay .crest,
+#boon-overlay .crest,
+#end-overlay .crest {
+  color: #7c2426 !important;
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255, 248, 224, 0.8);
+}
+
+#party-overlay .party-header,
+#party-modal .party-header,
+#compendium-overlay .party-header,
+#compendium-modal .party-header {
+  border-bottom: 1.5px solid rgba(120, 82, 42, 0.35);
+}
+
+/* High-Contrast Espresso Ink Copy on Parchment */
+#party-overlay .party-note,
+#party-modal .party-note,
+#draft-overlay .party-note,
+#relic-overlay .party-note,
+#boon-overlay .party-note,
+#end-overlay #end-desc,
+#end-overlay .end-stats,
+#compendium-overlay .party-note,
+#compendium-modal .party-note {
+  color: #5a3d24;
+  font-weight: 600;
+}
+
+#party-overlay .panel-label,
+#party-modal .panel-label,
+#compendium-overlay .panel-label,
+#compendium-modal .panel-label {
+  color: #6b2416;
+}
+
+/* Parchment Buttons (Primary / Secondary / Tabs / Disabled) */
+#party-overlay .primary-btn,
+#party-modal .primary-btn,
+#draft-overlay .primary-btn,
+#relic-overlay .primary-btn,
+#boon-overlay .primary-btn,
+#end-overlay .primary-btn,
+#compendium-overlay .primary-btn,
+#compendium-modal .primary-btn {
+  background: url('./assets/ui/btn_primary.png') center / 100% 100% no-repeat;
+  background-color: #7c2426;
+  border: 1.5px solid #c99746;
+  color: #fff6de;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 3px 8px rgba(36, 18, 8, 0.38);
+}
+
+#party-overlay .primary-btn:hover:not(:disabled),
+#party-modal .primary-btn:hover:not(:disabled),
+#draft-overlay .primary-btn:hover:not(:disabled),
+#relic-overlay .primary-btn:hover:not(:disabled),
+#boon-overlay .primary-btn:hover:not(:disabled),
+#end-overlay .primary-btn:hover:not(:disabled),
+#compendium-overlay .primary-btn:hover:not(:disabled),
+#compendium-modal .primary-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  border-color: #ffe082;
+  box-shadow: 0 0 14px rgba(214, 162, 62, 0.55), 0 4px 10px rgba(36, 18, 8, 0.45);
+}
+
+#party-overlay .secondary-btn,
+#party-modal .secondary-btn,
+#draft-overlay .secondary-btn,
+#relic-overlay .secondary-btn,
+#boon-overlay .secondary-btn,
+#end-overlay .secondary-btn,
+#compendium-overlay .secondary-btn,
+#compendium-modal .secondary-btn,
+#party-overlay .tab-btn,
+#party-modal .tab-btn {
+  background: url('./assets/ui/btn_normal.png') center / 100% 100% no-repeat;
+  background-color: #e6d3ab;
+  border: 1.5px solid #8f6736;
+  color: #24160c;
+  text-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.65), 0 2px 5px rgba(36, 22, 12, 0.22);
+}
+
+#party-overlay .secondary-btn:hover:not(:disabled),
+#party-modal .secondary-btn:hover:not(:disabled),
+#draft-overlay .secondary-btn:hover:not(:disabled),
+#relic-overlay .secondary-btn:hover:not(:disabled),
+#boon-overlay .secondary-btn:hover:not(:disabled),
+#end-overlay .secondary-btn:hover:not(:disabled),
+#compendium-overlay .secondary-btn:hover:not(:disabled),
+#compendium-modal .secondary-btn:hover:not(:disabled),
+#party-overlay .tab-btn:hover:not(:disabled),
+#party-modal .tab-btn:hover:not(:disabled) {
+  background-color: #f2e2be;
+  border-color: #b88432;
+  color: #1c1008;
+  box-shadow: 0 0 10px rgba(214, 168, 72, 0.42), 0 3px 8px rgba(36, 22, 12, 0.28);
+}
+
+#party-overlay .tab-btn.active,
+#party-modal .tab-btn.active {
+  background: url('./assets/ui/btn_primary.png') center / 100% 100% no-repeat;
+  background-color: #7c2426;
+  border-color: #d4a64a;
+  color: #fff4d6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+}
+
+#party-overlay button:disabled,
+#party-modal button:disabled,
+#draft-overlay button:disabled,
+#end-overlay button:disabled,
+#compendium-overlay button:disabled,
+#compendium-modal button:disabled {
+  background: url('./assets/ui/btn_disabled.png') center / 100% 100% no-repeat;
+  background-color: #cfc1a3;
+  color: #6a553c;
+  border-color: #9e8a6c;
+  opacity: 0.72;
+}
+
+/* Illuminated Vellum Sub-Panels & Cards Inside Parchment Modals */
+#party-overlay #party-tab-content,
+#party-modal #party-tab-content {
+  background: rgba(246, 235, 209, 0.84);
+  border: 1.5px solid rgba(120, 82, 42, 0.36);
+  color: #24160c;
+}
+
+#party-overlay .status-panel,
+#party-modal .status-panel,
+#party-overlay .roster-card,
+#party-modal .roster-card,
+#party-overlay .job-card,
+#party-modal .job-card,
+#party-overlay .bag-item,
+#party-modal .bag-item,
+#party-overlay .skill-learn-row,
+#party-modal .skill-learn-row,
+#party-overlay .job-meta-box,
+#party-modal .job-meta-box,
+#draft-overlay .draft-hero-btn,
+#draft-overlay .spoil-card,
+#relic-overlay .relic-card,
+#boon-overlay .relic-card,
+#compendium-overlay .combo-chart-card,
+#compendium-modal .combo-chart-card,
+#compendium-overlay .history-row,
+#compendium-modal .history-row,
+#compendium-overlay .save-transfer-row,
+#compendium-modal .save-transfer-row {
+  background: linear-gradient(180deg, rgba(251, 243, 224, 0.96) 0%, rgba(239, 224, 190, 0.96) 100%);
+  border: 2px solid #9c7442;
+  color: #24160c;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 240, 0.72), 0 3px 8px rgba(36, 22, 12, 0.16);
+}
+
+#party-overlay .roster-card:hover:not(:disabled),
+#party-modal .roster-card:hover:not(:disabled),
+#party-overlay .job-card:hover:not(:disabled),
+#party-modal .job-card:hover:not(:disabled),
+#draft-overlay .draft-hero-btn:hover:not(:disabled),
+#draft-overlay .spoil-card:hover:not(:disabled),
+#relic-overlay .relic-card:hover,
+#boon-overlay .relic-card:hover,
+#compendium-overlay .combo-chart-card:hover,
+#compendium-modal .combo-chart-card:hover {
+  border-color: #c8943a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 240, 0.85),
+    0 0 16px rgba(214, 168, 72, 0.5),
+    0 6px 14px rgba(36, 22, 12, 0.24);
+}
+
+#party-overlay .roster-card.selected,
+#party-modal .roster-card.selected,
+#party-overlay .job-card.current,
+#party-modal .job-card.current,
+#draft-overlay .draft-hero-btn.selected {
+  background: linear-gradient(180deg, #fcecc4 0%, #efd394 100%);
+  border-color: #8f2628;
+  box-shadow: 0 0 0 1px #c8943a, 0 4px 12px rgba(124, 36, 38, 0.28);
+}
+
+#party-overlay .roster-meta strong,
+#party-modal .roster-meta strong,
+#party-overlay .job-card strong,
+#party-modal .job-card strong,
+#party-overlay .status-panel h3,
+#party-modal .status-panel h3,
+#party-overlay .stat-table b,
+#party-modal .stat-table b,
+#party-overlay .bag-item-head,
+#party-modal .bag-item-head,
+#party-overlay .job-meta-box strong,
+#party-modal .job-meta-box strong,
+#draft-overlay .spoil-card strong,
+#draft-overlay .spoil-card .spoil-title,
+#relic-overlay .relic-card strong,
+#boon-overlay .relic-card strong,
+#end-overlay .end-stats div b,
+#compendium-overlay .combo-chart-card strong,
+#compendium-modal .combo-chart-card strong {
+  color: #24160c;
+  text-shadow: none;
+}
+
+#party-overlay .status-panel h3,
+#party-modal .status-panel h3,
+#party-overlay .bag-item-head,
+#party-modal .bag-item-head,
+#end-overlay .end-stats div b {
+  color: #7c2426;
+}
+
+#party-overlay .roster-meta span,
+#party-modal .roster-meta span,
+#party-overlay .job-card span,
+#party-modal .job-card span,
+#party-overlay .bag-item-desc,
+#party-modal .bag-item-desc,
+#party-overlay .equip-slot label,
+#party-modal .equip-slot label,
+#draft-overlay .spoil-card p,
+#draft-overlay .spoil-card .spoil-desc,
+#relic-overlay .relic-card span,
+#boon-overlay .relic-card span,
+#compendium-overlay .combo-chart-card,
+#compendium-modal .combo-chart-card,
+#compendium-overlay .history-row,
+#compendium-modal .history-row {
+  color: #4f351e;
+}
+
+#party-overlay .stat-table div,
+#party-modal .stat-table div {
+  border-bottom-color: rgba(120, 82, 42, 0.22);
+}
+
+#party-overlay .equip-slot,
+#party-modal .equip-slot {
+  background: rgba(251, 243, 224, 0.72);
+  border: 1.5px solid rgba(156, 116, 66, 0.55);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+#party-overlay .equip-slot select,
+#party-modal .equip-slot select {
+  background: #fbf3de;
+  color: #24160c;
+  border: 1.5px solid #9c7442;
+  font-weight: 600;
+}
+
+#party-overlay .job-meta-box.downfall-box,
+#party-modal .job-meta-box.downfall-box {
+  background: rgba(168, 42, 48, 0.12);
+  border-color: rgba(158, 42, 43, 0.55);
+}
+#party-overlay .job-meta-box.downfall-box strong,
+#party-modal .job-meta-box.downfall-box strong {
+  color: #7c1c1e;
+}
+
+#party-overlay .job-meta-box.burn-box,
+#party-modal .job-meta-box.burn-box {
+  background: rgba(196, 118, 28, 0.14);
+  border-color: rgba(176, 102, 24, 0.55);
+}
+#party-overlay .job-meta-box.burn-box strong,
+#party-modal .job-meta-box.burn-box strong {
+  color: #7a3e0a;
+}
+
+/* Venn Job Map on Parchment */
+#party-overlay .venn-quad,
+#party-modal .venn-quad,
+#party-overlay .venn-hybrid-band,
+#party-modal .venn-hybrid-band {
+  background: rgba(244, 231, 200, 0.86);
+  border: 1.5px solid #9c7442;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 235, 0.7), 0 2px 6px rgba(36, 22, 12, 0.14);
+}
+#party-overlay .venn-quad.q-melee,
+#party-modal .venn-quad.q-melee { border-color: #b84a27; }
+#party-overlay .venn-quad.q-ranged,
+#party-modal .venn-quad.q-ranged { border-color: #2f7d4c; }
+#party-overlay .venn-quad.q-magic,
+#party-modal .venn-quad.q-magic { border-color: #2a5f9e; }
+#party-overlay .venn-quad.q-utility,
+#party-modal .venn-quad.q-utility { border-color: #76449e; }
+#party-overlay .venn-hybrid-band,
+#party-modal .venn-hybrid-band { border-color: #8f2628; background: rgba(249, 236, 204, 0.92); }
+
+#party-overlay .venn-quad-head,
+#party-modal .venn-quad-head,
+#party-overlay .venn-hybrid-band .venn-quad-head,
+#party-modal .venn-hybrid-band .venn-quad-head {
+  color: #3a1f0e;
+  border-bottom-color: rgba(120, 82, 42, 0.28);
+  text-shadow: none;
+}
+#party-overlay .venn-quad.q-melee .venn-quad-head,
+#party-modal .venn-quad.q-melee .venn-quad-head { color: #8c2e14; }
+#party-overlay .venn-quad.q-ranged .venn-quad-head,
+#party-modal .venn-quad.q-ranged .venn-quad-head { color: #1d5c35; }
+#party-overlay .venn-quad.q-magic .venn-quad-head,
+#party-modal .venn-quad.q-magic .venn-quad-head { color: #1a477a; }
+#party-overlay .venn-quad.q-utility .venn-quad-head,
+#party-modal .venn-quad.q-utility .venn-quad-head { color: #562c7a; }
+#party-overlay .venn-hybrid-band .venn-quad-head,
+#party-modal .venn-hybrid-band .venn-quad-head { color: #7c2426; }
+
+/* Battle Spoils High-Contrast Badges, Stats & Bag Meter on Parchment */
+#draft-overlay .spoil-stats {
+  background: rgba(120, 82, 42, 0.14);
+  border-color: rgba(120, 82, 42, 0.36);
+  color: #2e180a;
+}
+
+#draft-overlay .bag-pill-meter {
+  background: #1b3d38;
+  border-color: #3a8c79;
+  color: #e6fff9;
+  box-shadow: 0 2px 6px rgba(18, 10, 4, 0.28);
+}
+
+#draft-overlay .bag-pill-meter.full {
+  background: #6b2218;
+  border-color: #c86432;
+  color: #ffe8d6;
+}
+
+#draft-overlay .shard-chip {
+  background: #233452;
+  border-color: #3d6f9e;
+  color: #b4f5ff;
+  box-shadow: 0 2px 6px rgba(18, 10, 4, 0.25);
+}
+
+#compendium-overlay .history-row,
+#compendium-modal .history-row {
+  border-left: 4px solid #2f7d4c;
+}
+#compendium-overlay .history-row.loss,
+#compendium-modal .history-row.loss {
+  border-left-color: #a62632;
+}
+#compendium-overlay .history-row:hover,
+#compendium-modal .history-row:hover {
+  background: #faefd4;
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -3162,6 +3678,26 @@ button:disabled {
     padding: 2px 8px;
   }
 
+  .portrait-medallion {
+    width: 52px;
+    height: 52px;
+  }
+
+  .job-crest-icon {
+    width: 34px;
+    height: 34px;
+  }
+
+  .spoil-icon-img {
+    width: 42px;
+    height: 42px;
+  }
+
+  .wax-seal-stamp {
+    width: 44px;
+    height: 44px;
+  }
+
   .draft-hero-btn {
     min-height: 38px;
   }
@@ -3766,6 +4302,26 @@ button:disabled {
     font-size: 9.5px;
     padding: 2px 8px;
   }
+
+  .portrait-medallion {
+    width: 48px;
+    height: 48px;
+  }
+
+  .job-crest-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .spoil-icon-img {
+    width: 38px;
+    height: 38px;
+  }
+
+  .wax-seal-stamp {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 /* 1080p Full-HD Polish */
@@ -3854,6 +4410,11 @@ button:disabled {
   .spoil-badge { font-size: 11.5px; padding: 3px 11px; }
   .spoil-stats { font-size: 12.5px; padding: 6px 10px; }
   .bag-pill-meter { font-size: 12.5px; padding: 4px 12px; }
+  .portrait-medallion { width: 78px; height: 78px; }
+  .job-crest-icon { width: 48px; height: 48px; }
+  .spoil-icon-img { width: 64px; height: 64px; }
+  .wax-seal-stamp { width: 68px; height: 68px; }
+  .bag-btn-icon { width: 22px; height: 22px; }
   .party-header h2, .draft-box h2 { font-size: 21px; }
   .party-note { font-size: 13.5px; }
   .primary-btn, .secondary-btn { font-size: 14.5px; padding: 9px 18px; }

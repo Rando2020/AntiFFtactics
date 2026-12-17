@@ -558,6 +558,35 @@
     return hasRelic('aetherBattery') || hasRelic('skaldHorn') || meta.bagExpanded ? 8 : 6;
   }
 
+  function getJobCrestPath(jobId) {
+    const valid = new Set([
+      'knight', 'archer', 'blackmage', 'whitemage', 'ninja', 'samurai',
+      'monk', 'squire', 'chemist', 'timemage', 'dragoon', 'cairncaller',
+    ]);
+    return `./assets/icons/job_${valid.has(jobId) ? jobId : 'squire'}.png`;
+  }
+
+  function getItemIconPath(id) {
+    const map = {
+      hearthDraught: 'hearthDraught', potion: 'hearthDraught', remedy: 'hearthDraught',
+      rimeflask: 'rimeflask',
+      stormhorn: 'stormhorn', ether: 'stormhorn',
+      whetstoneOil: 'whetstoneOil', phoenix: 'whetstoneOil', bombShard: 'whetstoneOil',
+      wolfPeltCloak: 'wolfPeltCloak', leatherArmor: 'wolfPeltCloak', leatherVest: 'wolfPeltCloak',
+      chainmail: 'wolfPeltCloak', plateArmor: 'wolfPeltCloak', mythrilPlate: 'wolfPeltCloak',
+      mageRobe: 'wolfPeltCloak', sageRobe: 'wolfPeltCloak', rangerCloak: 'wolfPeltCloak', alchemistCoat: 'wolfPeltCloak',
+      runedFrostblade: 'runedFrostblade', broadSword: 'runedFrostblade', mythrilBlade: 'runedFrostblade',
+      ironLance: 'runedFrostblade', longbow: 'runedFrostblade', hunterBow: 'runedFrostblade',
+      battleKnuckles: 'runedFrostblade', twinKunai: 'runedFrostblade', masamune: 'runedFrostblade',
+      rimeglassLens: 'rimeglassLens', oakStaff: 'rimeglassLens', wizardRod: 'rimeglassLens',
+      chronosRod: 'rimeglassLens', aetherRing: 'rimeglassLens',
+      hearthsteelBuckler: 'hearthsteelBuckler', battleBoots: 'hearthsteelBuckler',
+      featherBoots: 'hearthsteelBuckler', hermesShoes: 'hearthsteelBuckler', powerWrist: 'hearthsteelBuckler',
+      forge: 'forgeAnvil', renown: 'renownScroll', hacksilver: 'hacksilver', bag: 'partyBag',
+    };
+    return `./assets/icons/${map[id] || 'partyBag'}.png`;
+  }
+
   function bumpComboChain(unit, label, color = '#00f0ff') {
     state.comboChain = (state.comboChain || 0) + 1;
     if (state.stats) state.stats.combos = (state.stats.combos || 0) + 1;
@@ -1683,7 +1712,7 @@
         }
 
         dom.endOverlay.classList.remove('hidden');
-        dom.endCrest.textContent = state.underpeakDepth > 0 ? `▼ DEPTH -${state.underpeakDepth} CLEARED ▼` : '✦ VICTORY ✦';
+        dom.endCrest.innerHTML = `<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="" />${state.underpeakDepth > 0 ? `▼ DEPTH -${state.underpeakDepth} CLEARED ▼` : '✦ VICTORY ✦'}`;
         dom.endTitle.textContent = state.stage.title + ' Cleared!';
         dom.endDesc.textContent = `Warband gained +35 Renown, +${gilGain} Hacksilver & +${totalShards} ◈ Oathstones!`;
         if (state.underpeakDepth > 0) {
@@ -2623,7 +2652,7 @@
     const bagCount = getBagCount();
     const bagCap = getBagCapacity();
     dom.btnBagUse.disabled = !!u.usedBagThisTurn || bagCount <= 0;
-    dom.btnBagUse.textContent = u.usedBagThisTurn ? 'Bag (Used)' : `Bag (${bagCount}/${bagCap})`;
+    dom.btnBagUse.innerHTML = `<img class="bag-btn-icon" src="./assets/icons/partyBag.png" alt="" />${u.usedBagThisTurn ? 'Bag (Used)' : `Bag (${bagCount}/${bagCap})`}`;
 
     const canShift = u.freeShiftsLeft > 0 || u.energy >= 1;
     const mergeCounts = {};
@@ -2846,7 +2875,7 @@
       btn.className = 'cmd-btn skill-btn';
       btn.disabled = count <= 0 || !!u.usedBagThisTurn;
       btn.innerHTML = `
-        <div class="skill-top"><span>${it.name}</span><span class="skill-cost">x${count} • 0 EN</span></div>
+        <div class="skill-top"><span style="display:inline-flex;align-items:center;gap:6px;"><img class="spoil-icon-img" src="${getItemIconPath(id)}" alt="" style="width:24px;height:24px;" />${it.name}</span><span class="skill-cost">x${count} • 0 EN</span></div>
         <div class="skill-desc">${it.desc}</div>
       `;
       btn.addEventListener('click', () => {
@@ -5740,7 +5769,7 @@
         <span><b>${h.name}</b> (${h.jp} RN)</span>
       </button>`
         )
-        .join('') + `<span class="bag-pill-meter">🎒 Bag ${bagCount}/${bagCap}${bagFull ? ' (FULL)' : ''}</span>`;
+        .join('') + `<span class="bag-pill-meter ${bagFull ? 'full' : ''}"><img class="bag-btn-icon" src="${getItemIconPath('bag')}" alt="" /> Bag ${bagCount}/${bagCap}${bagFull ? ' (FULL)' : ''}</span>`;
 
     dom.draftHeroRow.querySelectorAll('.draft-hero-btn').forEach((b) => {
       b.addEventListener('click', () => {
@@ -5761,7 +5790,8 @@
           return `
           <button class="spoil-card spoil-bag" data-didx="${idx}">
             <div class="spoil-badge badge-bag">BAG ITEM</div>
-            <div class="card-name">🧪 ${escapeHtml(it.name)}</div>
+            <img class="spoil-icon-img" src="${getItemIconPath(it.id)}" alt="${escapeHtml(it.name)}" />
+            <div class="card-name">${escapeHtml(it.name)}</div>
             <div class="card-desc">${escapeHtml(it.desc)}</div>
             <div class="spoil-stats">${escapeHtml(note)}</div>
           </button>`;
@@ -5771,7 +5801,8 @@
           return `
           <button class="spoil-card spoil-gear" data-didx="${idx}">
             <div class="spoil-badge badge-gear">RUN GEAR • ${escapeHtml(g.slot.toUpperCase())}</div>
-            <div class="card-name">⚔ ${escapeHtml(g.name)}</div>
+            <img class="spoil-icon-img" src="${getItemIconPath(g.id)}" alt="${escapeHtml(g.name)}" />
+            <div class="card-name">${escapeHtml(g.name)}</div>
             <div class="card-desc">Immediately equips onto <b>${escapeHtml(hero.name)}</b>.</div>
             <div class="spoil-stats">${escapeHtml(g.desc)}</div>
           </button>`;
@@ -5781,7 +5812,8 @@
           return `
           <button class="spoil-card spoil-forge" data-didx="${idx}">
             <div class="spoil-badge badge-forge">FORGE ANVIL</div>
-            <div class="card-name">⚒ ${escapeHtml(c ? c.displayName : 'Card')}+</div>
+            <img class="spoil-icon-img" src="${getItemIconPath('forge')}" alt="Forge Anvil" />
+            <div class="card-name">${escapeHtml(c ? c.displayName : 'Card')}+</div>
             <div class="card-desc">Permanently forge <b>${escapeHtml(hero.name)}</b>’s card to +20% Power/Block with zero deck bloat.</div>
             <div class="spoil-stats">Zero Deck Bloat • Permanent + Upgrade</div>
           </button>`;
@@ -5789,7 +5821,8 @@
         return `
         <button class="spoil-card spoil-forge" data-didx="${idx}">
           <div class="spoil-badge badge-forge">RENOWN CACHE</div>
-          <div class="card-name">✦ +${spoil.amount} Renown (RN)</div>
+          <img class="spoil-icon-img" src="${getItemIconPath('renown')}" alt="Renown Cache" />
+          <div class="card-name">+${spoil.amount} Renown (RN)</div>
           <div class="card-desc">Award <b>${escapeHtml(hero.name)}</b> +${spoil.amount} RN to unlock new Job skills & passives faster!</div>
           <div class="spoil-stats">Current RN: ${hero.jp} → ${hero.jp + spoil.amount}</div>
         </button>`;
@@ -6255,9 +6288,10 @@
       equipHtml = slots
         .map((slot) => {
           const curId = hero.equip[slot];
+          const iconTag = curId ? `<img class="spoil-icon-img" src="${getItemIconPath(curId)}" alt="" style="width:28px;height:28px;" />` : '';
           if (inBattle) {
             const eq = curId ? EQUIPMENT[curId] : null;
-            return `<div class="equip-slot"><label>${slot}</label><div>${eq ? `${eq.name} (${eq.desc})` : 'None'}</div></div>`;
+            return `<div class="equip-slot">${iconTag}<label>${slot}</label><div>${eq ? `${eq.name} (${eq.desc})` : 'None'}</div></div>`;
           }
           const options = allPool
             .filter((gid) => EQUIPMENT[gid] && EQUIPMENT[gid].slot === slot)
@@ -6267,7 +6301,7 @@
               return `<option value="${gid}" ${gid === curId ? 'selected' : ''}>${eq.name} (${eq.desc})${used ? ' [In Use]' : ''}</option>`;
             })
             .join('');
-          return `<div class="equip-slot"><label>${slot}</label><select data-slot="${slot}"><option value="">— Unequipped —</option>${options}</select></div>`;
+          return `<div class="equip-slot">${iconTag}<label>${slot}</label><select data-slot="${slot}"><option value="">— Unequipped —</option>${options}</select></div>`;
         })
         .join('');
     }
@@ -6282,10 +6316,18 @@
       ? `<div><span>Level</span><b>${hero.level} (${hero.exp}/100)</b></div><div><span>Renown / Silver</span><b>${hero.jp} RN / ${campaign.gil} Ag</b></div>`
       : '';
 
+    const statusJobId = hero ? hero.job : ent.job;
     dom.partyTabContent.innerHTML = `
       <div class="status-grid">
         <div class="status-panel">
-          <h3>Combat Attributes — ${escapeHtml(ent.name)}</h3>
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+            <div class="portrait-medallion">
+              ${renderPortraitImg(ent, statusJobId, 'portrait-art', ent.name)}
+              <img class="portrait-frame-overlay" src="./assets/ui/portrait_frame.png" alt="" />
+            </div>
+            <img class="job-crest-icon" src="${getJobCrestPath(statusJobId)}" alt="" />
+            <h3 style="margin:0;">${escapeHtml(ent.name)} — ${escapeHtml(inBattle ? ent.jobTitle : JOBS[hero.job].name)}</h3>
+          </div>
           <div class="stat-table">
             ${lvInfo}
             <div><span>HP</span><b>${stats.hp}</b></div>
@@ -6353,13 +6395,15 @@
         !unlocked && j.unlockReq
           ? 'Lock: ' + Object.entries(j.unlockReq).map(([q, n]) => `${qCounts[q] || 0}/${n} ${qNameMap[q] || q}`).join(', ')
           : qTags;
+      const mastered = !!(j.passive && (hero.unlockedPassives || []).includes(j.passive.id));
       return `
         <button class="job-card ${hero.job === j.id ? 'current' : ''} ${unlocked ? '' : 'locked'}" data-job="${j.id}" ${inBattle || !unlocked ? 'disabled' : ''}>
-          <img src="${getPortraitDataURL(j.id)}" alt="${j.name}" />
+          <img class="job-crest-icon" src="${getJobCrestPath(j.id)}" alt="${j.name}" />
           <div>
             <strong>${unlocked ? '' : '🔒 '}${j.name}</strong>
             <span>${escapeHtml(reqStr)}</span>
           </div>
+          ${mastered ? '<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="Mastered" />' : ''}
         </button>`;
     };
 
@@ -6542,7 +6586,7 @@
         if (!it) return '';
         return `
           <div class="bag-item">
-            <div class="bag-item-head"><span>${it.name}</span><span>x${qty}</span></div>
+            <div class="bag-item-head"><span style="display:inline-flex;align-items:center;gap:8px;"><img class="spoil-icon-img" src="${getItemIconPath(id)}" alt="" style="width:32px;height:32px;" />${it.name}</span><span>x${qty}</span></div>
             <div class="bag-item-desc">${it.desc}</div>
           </div>`;
       })
@@ -6559,7 +6603,7 @@
         const wearer = campaign.roster.find((h) => Object.values(h.equip).includes(gid));
         return `
           <div class="bag-item">
-            <div class="bag-item-head"><span>${eq.name}</span><span>${wearer ? wearer.name : 'Bag'}</span></div>
+            <div class="bag-item-head"><span style="display:inline-flex;align-items:center;gap:8px;"><img class="spoil-icon-img" src="${getItemIconPath(gid)}" alt="" style="width:32px;height:32px;" />${eq.name}</span><span>${wearer ? wearer.name : 'Bag'}</span></div>
             <div class="bag-item-desc">${eq.slot.toUpperCase()} • ${eq.desc}</div>
           </div>`;
       })
