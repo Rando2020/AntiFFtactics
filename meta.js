@@ -170,6 +170,7 @@
   const RUN_RELICS = [
     {
       id: 'windwalkerSpurs',
+      artIndex: 0,
       name: 'Windwalker Spurs',
       icon: '⚡',
       color: '#39ff14',
@@ -177,6 +178,7 @@
     },
     {
       id: 'prismCatalyst',
+      artIndex: 1,
       name: 'Rimeglass Prism',
       icon: '◈',
       color: '#d946ff',
@@ -184,6 +186,7 @@
     },
     {
       id: 'emberCenser',
+      artIndex: 2,
       name: 'Peat Brazier',
       icon: '🔥',
       color: '#ff6b2b',
@@ -191,6 +194,7 @@
     },
     {
       id: 'oathBanner',
+      artIndex: 3,
       name: 'Huskarl Banner',
       icon: '🛡',
       color: '#00f0ff',
@@ -198,6 +202,7 @@
     },
     {
       id: 'chronoDial',
+      artIndex: 4,
       name: 'Sunstone Dial',
       icon: '⏳',
       color: '#ffe45e',
@@ -205,6 +210,7 @@
     },
     {
       id: 'aetherBattery',
+      artIndex: 5,
       name: 'Rimeglass Core',
       icon: '✦',
       color: '#ff2e97',
@@ -212,6 +218,7 @@
     },
     {
       id: 'magmaGauntlets',
+      artIndex: 6,
       name: 'Foundry Gauntlets',
       icon: '🥊',
       color: '#ff6b2b',
@@ -219,6 +226,7 @@
     },
     {
       id: 'stormConduit',
+      artIndex: 7,
       name: 'Storm Conduit',
       icon: '🌩',
       color: '#00f0ff',
@@ -226,6 +234,7 @@
     },
     {
       id: 'frostCrown',
+      artIndex: 8,
       name: 'Frostbite Crown',
       icon: '❄',
       color: '#7ce8ff',
@@ -233,6 +242,7 @@
     },
     {
       id: 'shadowCloak',
+      artIndex: 9,
       name: 'Wolfskin Cloak',
       icon: '🥷',
       color: '#a855f7',
@@ -240,6 +250,7 @@
     },
     {
       id: 'bloodstoneRing',
+      artIndex: 10,
       name: 'Raven Ring',
       icon: '💀',
       color: '#ff2e97',
@@ -247,6 +258,7 @@
     },
     {
       id: 'tacticianMonocle',
+      artIndex: 11,
       name: 'Skald Eyeglass',
       icon: '🎯',
       color: '#ffe45e',
@@ -254,6 +266,7 @@
     },
     {
       id: 'aetherPrism',
+      artIndex: 12,
       name: 'Glacier Lens',
       icon: '🔺',
       color: '#d946ff',
@@ -261,6 +274,7 @@
     },
     {
       id: 'guardianAegis',
+      artIndex: 13,
       name: 'Iron Buckle',
       icon: '🔰',
       color: '#39ff14',
@@ -268,6 +282,7 @@
     },
     {
       id: 'blightFangs',
+      artIndex: 14,
       name: 'Blight Fangs',
       icon: '🩸',
       color: '#ff3355',
@@ -276,6 +291,7 @@
     },
     {
       id: 'rootCrown',
+      artIndex: 15,
       name: 'Root Crown',
       icon: '👑',
       color: '#ff7a29',
@@ -284,6 +300,7 @@
     },
     {
       id: 'hearthstoneCore',
+      artIndex: 16,
       name: 'Hearthstone Core',
       icon: '🔥',
       color: '#ff9a3c',
@@ -291,6 +308,7 @@
     },
     {
       id: 'rimeglassHourglass',
+      artIndex: 17,
       name: 'Rimeglass Hourglass',
       icon: '⌛',
       color: '#00f0ff',
@@ -298,6 +316,7 @@
     },
     {
       id: 'ashwoodIdol',
+      artIndex: 18,
       name: 'Ashwood Spirit Idol',
       icon: '🦌',
       color: '#6eff9b',
@@ -305,6 +324,7 @@
     },
     {
       id: 'cairnAnchor',
+      artIndex: 19,
       name: 'Cairn Anchor',
       icon: '⚓',
       color: '#7be0ff',
@@ -312,6 +332,7 @@
     },
     {
       id: 'skaldHorn',
+      artIndex: 20,
       name: "Skald's Warhorn",
       icon: '📯',
       color: '#ffe45e',
@@ -319,6 +340,7 @@
     },
     {
       id: 'volcanicCrucible',
+      artIndex: 21,
       name: 'Volcanic Hearth',
       icon: '🌋',
       color: '#ff5233',
@@ -326,6 +348,7 @@
     },
     {
       id: 'frostbiteVow',
+      artIndex: 22,
       name: 'Frostbite Vow',
       icon: '❄️',
       color: '#8bf7ff',
@@ -333,6 +356,7 @@
     },
     {
       id: 'valkyrieFeather',
+      artIndex: 23,
       name: 'Stormhawk Plume',
       icon: '🪶',
       color: '#d946ff',

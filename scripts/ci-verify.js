@@ -76,6 +76,18 @@ for (const p of Object.values(M.HERO_PASSIVES)) {
   if (p.tiers.length !== 3) throw new Error(`Hero passive ${p.heroId} must have 3 tiers`);
 }
 
+// Each relic has a unique stable cell in the 6-by-4 watercolor atlas.
+const artIndices = M.RUN_RELICS.map((r) => r.artIndex);
+if (new Set(artIndices).size !== 24 || artIndices.some((i) => !Number.isInteger(i) || i < 0 || i >= 24)) {
+  throw new Error('Invalid relic watercolor atlas mappings');
+}
+const relicAtlasPng = fs.readFileSync(path.join(root, 'assets/icons/relics_watercolor.png'));
+if (relicAtlasPng.readUInt32BE(16) !== 1536 || relicAtlasPng.readUInt32BE(20) !== 1024) {
+  throw new Error('Relic atlas must be 1536x1024');
+}
+if (!fs.existsSync(path.join(root, 'assets/ui/ashwood_council_hall.png'))) {
+  throw new Error('Missing Ashwood Council Hall background');
+}
 if (M.RUN_RELICS.length !== 24) throw new Error(`Expected 24 Run Relics, found ${M.RUN_RELICS.length}`);
 if (!Array.isArray(G.UNDERPEAK_STAGES) || G.UNDERPEAK_STAGES.length < 2) {
   throw new Error('Expected at least 2 UNDERPEAK_STAGES');

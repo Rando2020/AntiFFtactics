@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v1';
+const CACHE_NAME = 'cairnbound-v2-watercolor';
 
 const PRECACHE_URLS = [
   './',
@@ -11,6 +11,8 @@ const PRECACHE_URLS = [
   './maps.js',
   './game.js',
   './manifest.json',
+  './assets/icons/relics_watercolor.png',
+  './assets/ui/ashwood_council_hall.png',
 ];
 
 self.addEventListener('install', (event) => {

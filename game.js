@@ -600,6 +600,20 @@
     }
   }
 
+  // The watercolor atlas has 6 columns and 4 rows. Explicit artIndex values
+  // preserve the visual mapping when the relic roster changes.
+  const relicAtlas = new Image();
+  relicAtlas.onload = () => document.documentElement.classList.add('relic-atlas-ready');
+  relicAtlas.src = './assets/icons/relics_watercolor.png';
+
+  function renderRelicArt(relic) {
+    const i = relic.artIndex;
+    if (!Number.isInteger(i) || i < 0 || i >= 24) return escapeHtml(relic.icon);
+    const x = (i % 6) * 20;
+    const y = Math.floor(i / 6) * (100 / 3);
+    return `<span class="relic-art" aria-hidden="true" style="--relic-x:${x}%;--relic-y:${y}%"><span class="relic-fallback">${escapeHtml(relic.icon)}</span></span>`;
+  }
+
   function renderRelicBar() {
     if (!dom.relicBar) return;
     const list = Array.isArray(campaign.relics) ? campaign.relics : [];
@@ -613,7 +627,7 @@
       .map((rid) => {
         const r = MetaSystem.RUN_RELICS.find((x) => x.id === rid);
         if (!r) return '';
-        return `<span class="relic-chip" style="--neon-c:${r.color};" title="${escapeHtml(r.name + ': ' + r.desc)}">${r.icon} ${escapeHtml(r.name)}</span>`;
+        return `<span class="relic-chip" style="--neon-c:${r.color};" title="${escapeHtml(r.name + ': ' + r.desc)}">${renderRelicArt(r)} ${escapeHtml(r.name)}</span>`;
       })
       .join('');
   }
@@ -5371,7 +5385,7 @@
               .map((rid) => {
                 const r = MetaSystem.RUN_RELICS.find((x) => x.id === rid);
                 return r
-                  ? `<span class="relic-chip" style="--neon-c:${r.color};" title="${escapeHtml(r.desc)}">${r.icon} ${escapeHtml(r.name)}</span>`
+                  ? `<span class="relic-chip" style="--neon-c:${r.color};" title="${escapeHtml(r.desc)}">${renderRelicArt(r)} ${escapeHtml(r.name)}</span>`
                   : '';
               })
               .join('')}</div>`
@@ -5896,7 +5910,7 @@
       .map(
         (r) => `
         <button class="relic-card" data-relic="${r.id}" style="--neon-c:${r.color};">
-          <div class="relic-icon">${r.icon}</div>
+          <div class="relic-icon">${renderRelicArt(r)}</div>
           <strong>${escapeHtml(r.name)}</strong>
           <span>${escapeHtml(r.desc)}</span>
         </button>`
@@ -5969,7 +5983,7 @@
       return `
       <div class="combo-chart-card" data-toggle-relic="${r.id}" style="--neon-c:${r.color};cursor:pointer;${isEq ? `border-color:${r.color};box-shadow:0 0 12px ${r.color}55;background:rgba(20,34,68,0.85);` : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <strong>${r.icon} ${escapeHtml(r.name)}</strong>
+          <strong>${renderRelicArt(r)} ${escapeHtml(r.name)}</strong>
           <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid ${isEq ? r.color : 'rgba(255,255,255,0.22)'};color:${isEq ? r.color : 'var(--fft-muted)'};">${isEq ? '✓ EQUIPPED' : '+ Equip to Test'}</span>
         </div>
         <div>${escapeHtml(r.desc)}</div>
