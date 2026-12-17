@@ -1,0 +1,10 @@
+{
+  "name": "aether-tactics",
+  "version": "1.0.0",
+  "description": "2.5D Pixel Tactical Roguelike Deckbuilder (FFT x Slay the Spire x Reverse: 1999)",
+  "private": true,
+  "scripts": {
+    "test": "node scripts/ci-verify.js",
+    "lint:syntax": "node --check audio.js && node --check sprites.js && node --check vfx3d.js && node --check meta.js && node --check maps.js && node --check game.js"
+  }
+}

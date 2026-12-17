@@ -1,0 +1,7405 @@
+// 2.5D Pixel Tactical Roguelike Deckbuilder Engine (FFT × Slay the Spire)
+(function () {
+  const {
+    TERRAIN_INFO,
+    CARDS,
+    JOBS,
+    ENEMY_PASSIVES,
+    EQUIPMENT,
+    ITEM_CATALOG,
+    STAGES,
+    TUTORIAL_STAGE,
+    UNDERPEAK_STAGES,
+    RUN_NODES,
+    MYSTERY_EVENTS,
+    makeDeckFromJob,
+    resolveCard,
+    createDefaultCampaign,
+    computeHeroStats,
+    createBattleUnitFromHero,
+    generateProceduralProps,
+  } = window.GameData;
+  const { getSprite, getPropSprite, getPortraitDataURL } = window.Sprites;
+  const HERO_HD_PORTRAITS = {
+    p_vance: './assets/portraits/gunnar.jpg',
+    p_lyra: './assets/portraits/signe.jpg',
+    p_mordecai: './assets/portraits/mikkel.jpg',
+    p_elara: './assets/portraits/hilda.jpg',
+  };
+  const HERO_NAME_TO_ID = {
+    Gunnar: 'p_vance',
+    Signe: 'p_lyra',
+    Mikkel: 'p_mordecai',
+    Hilda: 'p_elara',
+  };
+
+  function resolveHeroPortraitId(unitOrHero) {
+    if (!unitOrHero) return null;
+    if (typeof unitOrHero === 'string') {
+      if (HERO_HD_PORTRAITS[unitOrHero]) return unitOrHero;
+      if (HERO_NAME_TO_ID[unitOrHero]) return HERO_NAME_TO_ID[unitOrHero];
+      return null;
+    }
+    if (unitOrHero.isFamiliar) return null;
+    if (unitOrHero.id && HERO_HD_PORTRAITS[unitOrHero.id]) return unitOrHero.id;
+    if (unitOrHero.heroId && HERO_HD_PORTRAITS[unitOrHero.heroId]) return unitOrHero.heroId;
+    if (unitOrHero.name && HERO_NAME_TO_ID[unitOrHero.name]) return HERO_NAME_TO_ID[unitOrHero.name];
+    return null;
+  }
+
+  function isHdPortrait(unitOrHero) {
+    return !!resolveHeroPortraitId(unitOrHero);
+  }
+
+  function getUnitPortraitURL(unitOrHero, fallbackJob = 'squire') {
+    const hid = resolveHeroPortraitId(unitOrHero);
+    if (hid) return HERO_HD_PORTRAITS[hid];
+    const job = (unitOrHero && typeof unitOrHero === 'object' ? unitOrHero.job : null) || fallbackJob;
+    return getPortraitDataURL(job);
+  }
+
+  function applyPortraitToImg(imgEl, unitOrHero, fallbackJob = 'squire') {
+    if (!imgEl) return;
+    const hd = isHdPortrait(unitOrHero);
+    const job = (unitOrHero && typeof unitOrHero === 'object' ? unitOrHero.job : null) || fallbackJob;
+    const pix = getPortraitDataURL(job);
+    imgEl.classList.toggle('hd-portrait', hd);
+    imgEl.onerror = hd
+      ? function () {
+          this.onerror = null;
+          this.classList.remove('hd-portrait');
+          this.src = pix;
+        }
+      : null;
+    imgEl.src = getUnitPortraitURL(unitOrHero, job);
+  }
+
+  function renderPortraitImg(unitOrHero, fallbackJob = 'squire', extraClass = '', altText = '') {
+    const hd = isHdPortrait(unitOrHero);
+    const job = (unitOrHero && typeof unitOrHero === 'object' ? unitOrHero.job : null) || fallbackJob;
+    const src = getUnitPortraitURL(unitOrHero, job);
+    const pix = getPortraitDataURL(job);
+    const cls = `${extraClass}${hd ? (extraClass ? ' ' : '') + 'hd-portrait' : ''}`;
+    const errAttr = hd
+      ? ` onerror="this.onerror=null;this.classList.remove('hd-portrait');this.src='${pix}'"`
+      : '';
+    return `<img${cls ? ` class="${cls}"` : ''} src="${src}"${errAttr} alt="${escapeHtml(altText)}" />`;
+  }
+  const SFX = window.SFX;
+  const MetaSystem = window.MetaSystem;
+  let meta = MetaSystem.loadMeta();
+
+  const CANVAS_W = 640;
+  const CANVAS_H = 360;
+  const GRID_N = 10;
+  const TILE_W = 48;
+  const TILE_H = 24;
+  const ELEV_H = 10;
+  const ORIGIN_X = 320;
+  const ORIGIN_Y = 76;
+
+  const FACING_VECS = [
+    { x: 0, y: -1 },
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+  ];
+
+  const canvas = document.getElementById('battle-canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  const vfxCanvas = document.getElementById('vfx-canvas');
+  const vfx3d = new window.VFX3DEngine(vfxCanvas);
+
+  let renderScale = 1;
+  function resizeCanvases() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = rect.width || window.innerWidth;
+    const cssH = rect.height || window.innerHeight;
+    const physW = Math.min(3840, Math.max(CANVAS_W, Math.round(cssW * dpr)));
+    const physH = Math.min(2160, Math.max(CANVAS_H, Math.round(cssH * dpr)));
+
+    // Crisp integer scaling up to 4K (6x = 3840x2160) for pixel art
+    renderScale = Math.max(1, Math.min(6, Math.round(physW / CANVAS_W)));
+    const targetW = CANVAS_W * renderScale;
+    const targetH = CANVAS_H * renderScale;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      ctx.imageSmoothingEnabled = false;
+    }
+
+    // Native HiDPI / 4K resolution for smooth 3D spell VFX
+    if (vfxCanvas.width !== physW || vfxCanvas.height !== physH) {
+      vfxCanvas.width = physW;
+      vfxCanvas.height = physH;
+    }
+  }
+  window.addEventListener('resize', resizeCanvases);
+  window.addEventListener('orientationchange', () => setTimeout(resizeCanvases, 150));
+  resizeCanvases();
+
+  const dom = {
+    topHud: document.getElementById('top-hud'),
+    turnOrder: document.getElementById('turn-order'),
+    stageName: document.getElementById('stage-name'),
+    turnBanner: document.getElementById('turn-banner'),
+    combatLog: document.getElementById('combat-log'),
+    activeCard: document.getElementById('active-card'),
+    actPortrait: document.getElementById('act-portrait'),
+    actName: document.getElementById('act-name'),
+    actJob: document.getElementById('act-job'),
+    actBuffs: document.getElementById('act-buffs'),
+    actHpFill: document.getElementById('act-hp-fill'),
+    actHpText: document.getElementById('act-hp-text'),
+    actBlkFill: document.getElementById('act-blk-fill'),
+    actBlkText: document.getElementById('act-blk-text'),
+    actCtFill: document.getElementById('act-ct-fill'),
+    actCtText: document.getElementById('act-ct-text'),
+    actMiniStats: document.getElementById('act-mini-stats'),
+    handDock: document.getElementById('hand-dock'),
+    energyNum: document.getElementById('energy-num'),
+    energyMax: document.getElementById('energy-max'),
+    drawCount: document.getElementById('draw-count'),
+    discardCount: document.getElementById('discard-count'),
+    stepLeft: document.getElementById('step-left'),
+    shiftLeft: document.getElementById('shift-left'),
+    btnStepMove: document.getElementById('btn-step-move'),
+    btnBurnMode: document.getElementById('btn-burn-mode'),
+    btnBagUse: document.getElementById('btn-bag-use'),
+    btnEndTurn: document.getElementById('btn-end-turn'),
+    handCards: document.getElementById('hand-cards'),
+    subMenu: document.getElementById('sub-menu'),
+    subMenuTitle: document.getElementById('sub-menu-title'),
+    subMenuList: document.getElementById('sub-menu-list'),
+    btnSubBack: document.getElementById('btn-sub-back'),
+    actionBanner: document.getElementById('action-banner'),
+    actionBannerText: document.getElementById('action-banner-text'),
+    btnCancelMode: document.getElementById('btn-cancel-mode'),
+    facingPicker: document.getElementById('facing-picker'),
+    forecastCard: document.getElementById('forecast-card'),
+    tileInfoRow: document.getElementById('tile-info-row'),
+    targetSection: document.getElementById('target-unit-section'),
+    tgtPortrait: document.getElementById('tgt-portrait'),
+    tgtName: document.getElementById('tgt-name'),
+    tgtJob: document.getElementById('tgt-job'),
+    tgtBuffs: document.getElementById('tgt-buffs'),
+    tgtHpPreview: document.getElementById('tgt-hp-preview'),
+    tgtHpFill: document.getElementById('tgt-hp-fill'),
+    tgtHpText: document.getElementById('tgt-hp-text'),
+    tgtBlkFill: document.getElementById('tgt-blk-fill'),
+    tgtBlkText: document.getElementById('tgt-blk-text'),
+    passiveReadout: document.getElementById('passive-readout'),
+    intentReadout: document.getElementById('intent-readout'),
+    forecastBox: document.getElementById('forecast-box'),
+    fcLabel: document.getElementById('fc-label'),
+    fcDmg: document.getElementById('fc-dmg'),
+    fcHit: document.getElementById('fc-hit'),
+    fcTags: document.getElementById('fc-tags'),
+    titleOverlay: document.getElementById('title-overlay'),
+    runOverlay: document.getElementById('run-overlay'),
+    runSummary: document.getElementById('run-summary'),
+    runTrack: document.getElementById('run-track'),
+    runNodePanel: document.getElementById('run-node-panel'),
+    btnRunParty: document.getElementById('btn-run-party'),
+    btnRunExit: document.getElementById('btn-run-exit'),
+    draftOverlay: document.getElementById('draft-overlay'),
+    draftHeroRow: document.getElementById('draft-hero-row'),
+    draftCardsRow: document.getElementById('draft-cards-row'),
+    btnSkipDraft: document.getElementById('btn-skip-draft'),
+    helpOverlay: document.getElementById('help-overlay'),
+    endOverlay: document.getElementById('end-overlay'),
+    endCrest: document.getElementById('end-crest'),
+    endTitle: document.getElementById('end-title'),
+    endDesc: document.getElementById('end-desc'),
+    endStats: document.getElementById('end-stats'),
+    btnNextStage: document.getElementById('btn-next-stage'),
+    btnEndParty: document.getElementById('btn-end-party'),
+    btnReplay: document.getElementById('btn-replay'),
+    btnToTitle: document.getElementById('btn-to-title'),
+    btnRotL: document.getElementById('btn-rot-l'),
+    btnRotR: document.getElementById('btn-rot-r'),
+    btnZoomReset: document.getElementById('btn-zoom-reset'),
+    btnSpeed: document.getElementById('btn-speed'),
+    btnIntents: document.getElementById('btn-intents'),
+    btnPartyHud: document.getElementById('btn-party-hud'),
+    btnTitleParty: document.getElementById('btn-title-party'),
+    btnStartRun: document.getElementById('btn-start-run'),
+    btnSfx: document.getElementById('btn-sfx'),
+    btnMusic: document.getElementById('btn-music'),
+    btnHelp: document.getElementById('btn-help'),
+    btnCloseHelp: document.getElementById('btn-close-help'),
+    partyOverlay: document.getElementById('party-overlay'),
+    partyModeNote: document.getElementById('party-mode-note'),
+    rosterColLabel: document.getElementById('roster-col-label'),
+    partyRosterList: document.getElementById('party-roster-list'),
+    partyTabContent: document.getElementById('party-tab-content'),
+    btnCloseParty: document.getElementById('btn-close-party'),
+    hubMetaBar: document.getElementById('hub-meta-bar'),
+    hubBarkStrip: document.getElementById('hub-bark-strip'),
+    btnResumeRun: document.getElementById('btn-resume-run'),
+    resumeRunMeta: document.getElementById('resume-run-meta'),
+    hubAscension: document.getElementById('hub-ascension'),
+    btnDailyClimb: document.getElementById('btn-daily-climb'),
+    dailyClimbMeta: document.getElementById('daily-climb-meta'),
+    btnUnderpeakDescent: document.getElementById('btn-underpeak-descent'),
+    btnStartTutorial: document.getElementById('btn-start-tutorial'),
+    hubTutBadge: document.getElementById('hub-tut-badge'),
+    btnOpenFxlab: document.getElementById('btn-open-fxlab'),
+    tutorialBanner: document.getElementById('tutorial-banner'),
+    tutStepBadge: document.getElementById('tut-step-badge'),
+    tutStepTitle: document.getElementById('tut-step-title'),
+    tutStepDesc: document.getElementById('tut-step-desc'),
+    btnExitTutorial: document.getElementById('btn-exit-tutorial'),
+    castCallout: document.getElementById('cast-callout'),
+    banterToast: document.getElementById('banter-toast'),
+    fxLabPanel: document.getElementById('fx-lab-panel'),
+    btnFxlabExit: document.getElementById('btn-fxlab-exit'),
+    fxlabFx: document.getElementById('fxlab-fx'),
+    fxlabRank: document.getElementById('fxlab-rank'),
+    fxlabAoe: document.getElementById('fxlab-aoe'),
+    fxlabSprite: document.getElementById('fxlab-sprite'),
+    fxlabPose: document.getElementById('fxlab-pose'),
+    btnFxlabTrigger: document.getElementById('btn-fxlab-trigger'),
+    comboChainBadge: document.getElementById('combo-chain-badge'),
+    relicBar: document.getElementById('relic-bar'),
+    actInnatePill: document.getElementById('act-innate-pill'),
+    btnOpenShrine: document.getElementById('btn-open-shrine'),
+    hubShrineBadge: document.getElementById('hub-shrine-badge'),
+    draftShardBanner: document.getElementById('draft-shard-banner'),
+    relicOverlay: document.getElementById('relic-overlay'),
+    relicChoicesRow: document.getElementById('relic-choices-row'),
+    boonOverlay: document.getElementById('boon-overlay'),
+    boonChoicesRow: document.getElementById('boon-choices-row'),
+    shrineOverlay: document.getElementById('shrine-overlay'),
+    shrineShardTotal: document.getElementById('shrine-shard-total'),
+    shrineHeroGrid: document.getElementById('shrine-hero-grid'),
+    btnCloseShrine: document.getElementById('btn-close-shrine'),
+    btnOpenCompendium: document.getElementById('btn-open-compendium'),
+    compendiumOverlay: document.getElementById('compendium-overlay'),
+    compendiumBody: document.getElementById('compendium-body'),
+    btnCloseCompendium: document.getElementById('btn-close-compendium'),
+  };
+
+  let campaign = createDefaultCampaign();
+
+  const motes = Array.from({ length: 34 }, (_, i) => ({
+    x: (i * 67 + 19) % CANVAS_W,
+    y: (i * 43 + 11) % CANVAS_H,
+    speed: 0.14 + (i % 4) * 0.05,
+    phase: i * 0.7,
+  }));
+
+  const state = {
+    stageIndex: 0,
+    isEliteBattle: false,
+    stage: null,
+    grid: [],
+    props: [],
+    units: [],
+    rot: 0,
+    rotAngle: 0,
+    rotTargetAngle: 0,
+    cam: { zoom: 1, minZoom: 0.75, maxZoom: 2.25, panX: 0, panY: 0 },
+    cineZoom: 1,
+    speedMult: 1,
+    showIntents: true,
+    burnMode: false,
+    activeUnit: null,
+    turnCount: 0,
+    cardsPlayedTurn: 0,
+    mode: 'idle', // 'idle' | 'hand' | 'move' | 'target' | 'facing' | 'animating' | 'ai' | 'ended'
+    pendingAction: null, // { kind: 'card' | 'item', card?, handIdx?, item? }
+    moveTiles: new Map(),
+    targetTiles: new Set(),
+    aoeTiles: new Set(),
+    hazards: new Map(), // tileKey -> { kind: 'fire'|'frost'|'shock', turns }
+    tileDecals: new Map(), // tileKey -> { element: 'fire'|'ice'|'lightning'|'holy', turns, seed }
+    hoverTile: { x: 2, y: 2 },
+    logs: [],
+    particles: [],
+    popups: [],
+    projectiles: [],
+    shakeTimer: 0,
+    stats: { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0 },
+    tick: 0,
+    partyModal: { open: false, tab: 'status', selectedId: 'p_vance' },
+    draft: { heroId: 'p_vance', choices: [] },
+    shrineUpgradedNode: false,
+    rng: Math.random,
+    isTutorial: false,
+    tutorialStep: 0,
+    isFxLab: false,
+    fxLabTarget: { x: 6, y: 4 },
+    comboChain: 0,
+    pendingRelicAfterDraft: false,
+    lastShardBreakdown: [],
+  };
+
+  // ---------- Coordinates & Helpers ----------
+
+  function rotateCamera(delta) {
+    state.rot = (state.rot + delta + 4) % 4;
+    state.rotTargetAngle += delta * (Math.PI / 2);
+    SFX.cursor();
+  }
+
+  function toView(x, y, angle = state.rotAngle) {
+    const c = (GRID_N - 1) / 2;
+    const dx = x - c;
+    const dy = y - c;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return {
+      rx: dx * cos + dy * sin + c,
+      ry: -dx * sin + dy * cos + c,
+    };
+  }
+
+  function tileToScreen(x, y, h = 0) {
+    const { rx, ry } = toView(x, y);
+    const sx = ORIGIN_X + (rx - ry) * (TILE_W / 2);
+    const sy = ORIGIN_Y + (rx + ry) * (TILE_H / 2) - h * ELEV_H;
+    return { sx, sy };
+  }
+
+  function getTileQuad(x, y, h = 0) {
+    return [
+      tileToScreen(x - 0.5, y - 0.5, h),
+      tileToScreen(x + 0.5, y - 0.5, h),
+      tileToScreen(x + 0.5, y + 0.5, h),
+      tileToScreen(x - 0.5, y + 0.5, h),
+    ];
+  }
+
+  function getTile(x, y) {
+    if (x < 0 || y < 0 || x >= GRID_N || y >= GRID_N) return null;
+    return state.grid[y][x];
+  }
+
+  function getPropAt(x, y) {
+    return state.props.find((p) => !p.collected && p.x === x && p.y === y);
+  }
+
+  function getTileLight(x, y) {
+    let warm = 0;
+    let cool = 0;
+    let nearestDist = Infinity;
+    let nearLx = x;
+    let nearLy = y;
+
+    if (Array.isArray(state.props)) {
+      for (const p of state.props) {
+        if (p.collected) continue;
+        const isWarm = p.kind === 'torch' || p.kind === 'lanternPost';
+        const isCool = p.kind === 'crystal' || p.kind === 'runeMonolith';
+        if (!isWarm && !isCool) continue;
+        const d = Math.abs(p.x - x) + Math.abs(p.y - y);
+        if (d <= 2) {
+          const strength = d === 0 ? 1 : d === 1 ? 0.72 : 0.4;
+          if (isWarm) warm += strength;
+          if (isCool) cool += strength;
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearLx = p.x;
+            nearLy = p.y;
+          }
+        }
+      }
+    }
+
+    if (state.hazards && state.hazards.size > 0) {
+      for (const [hk, hz] of state.hazards.entries()) {
+        if (hz.kind !== 'fire' && hz.kind !== 'shock') continue;
+        const [hx, hy] = hk.split(',').map(Number);
+        const d = Math.abs(hx - x) + Math.abs(hy - y);
+        if (d <= 2) {
+          const strength = d === 0 ? 0.85 : d === 1 ? 0.55 : 0.28;
+          if (hz.kind === 'fire') warm += strength;
+          else cool += strength;
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearLx = hx;
+            nearLy = hy;
+          }
+        }
+      }
+    }
+
+    let dirX = 0;
+    let dirY = 0;
+    if (nearestDist < Infinity && (nearLx !== x || nearLy !== y)) {
+      const pSelf = tileToScreen(x, y, 0);
+      const pLight = tileToScreen(nearLx, nearLy, 0);
+      const vx = pSelf.sx - pLight.sx;
+      const vy = pSelf.sy - pLight.sy;
+      const len = Math.hypot(vx, vy) || 1;
+      dirX = vx / len;
+      dirY = vy / len;
+    }
+    return { warm, cool, total: warm + cool, dirX, dirY };
+  }
+
+  function getUnitAt(x, y, includeKO = false) {
+    return state.units.find(
+      (u) => !u.crystallized && u.x === x && u.y === y && (includeKO || !u.ko)
+    );
+  }
+
+  function manhattan(x1, y1, x2, y2) {
+    return Math.abs(x1 - x2) + Math.abs(y1 - y2);
+  }
+
+  function tileKey(x, y) {
+    return `${x},${y}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+
+  function addLog(text, cls = 'system') {
+    state.logs.unshift({ text, cls });
+    if (state.logs.length > 4) state.logs.length = 4;
+    dom.combatLog.innerHTML = state.logs
+      .map((l) => `<div class="log-line ${l.cls}">${escapeHtml(l.text)}</div>`)
+      .join('');
+  }
+
+  function sleep(ms) {
+    return new Promise((res) => setTimeout(res, Math.max(16, ms / state.speedMult)));
+  }
+
+  // ---------- Card Deck, Seeded RNG & Venn Job Helpers ----------
+
+  function rand() {
+    return state.rng ? state.rng() : Math.random();
+  }
+
+  function shuffle(arr) {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function heroHasPassive(unitOrHero, passiveId) {
+    const h = unitOrHero?.heroRef || unitOrHero;
+    return !!(h && Array.isArray(h.unlockedPassives) && h.unlockedPassives.includes(passiveId));
+  }
+
+  function isJobUnlocked(jobId) {
+    const j = JOBS[jobId];
+    if (!j || !j.unlockReq) return true;
+    return meta.unlockedJobs.includes(jobId);
+  }
+
+  function recordCardQuadrants(unit) {
+    if (!unit || unit.team !== 'player') return;
+    const j = JOBS[unit.job];
+    if (!j || !j.quadrants) return;
+    for (const q of j.quadrants) {
+      meta.quadrantCounts[q] = (meta.quadrantCounts[q] || 0) + 1;
+    }
+    let newlyUnlocked = false;
+    for (const job of Object.values(JOBS)) {
+      if (!job.unlockReq || meta.unlockedJobs.includes(job.id)) continue;
+      const met = Object.entries(job.unlockReq).every(([q, req]) => (meta.quadrantCounts[q] || 0) >= req);
+      if (met) {
+        meta.unlockedJobs.push(job.id);
+        newlyUnlocked = true;
+        spawnPopup(unit, `JOB UNLOCKED: ${job.name}!`, '#ffe45e', -18);
+        addLog(`✦ Venn Mastery unlocked a new class: ${job.name}!`, 'system');
+      }
+    }
+    MetaSystem.saveMeta(meta);
+    if (newlyUnlocked) refreshHubUI();
+  }
+
+  function addUnitBlock(unit, amount) {
+    if (!unit || amount <= 0) return;
+    const df = JOBS[unit.job]?.downfall;
+    if (df && df.parryOnly) {
+      const prev = unit.parry || 0;
+      unit.parry = Math.min(2, prev + 1);
+      if (unit.drawX !== undefined) {
+        spawnPopup(unit, unit.parry > prev ? '+1 PARRY' : 'PARRY MAX', '#a8f0ff', -10);
+      }
+      return;
+    }
+    unit.block += amount;
+    if (heroHasPassive(unit, 'explorer') && unit.team === 'player') {
+      unit.turnMoveLeft = (unit.turnMoveLeft || 0) + 1;
+      if (unit.drawX !== undefined) spawnPopup(unit, '+1 STEP', '#7be0ff', -18);
+    }
+  }
+
+  function getHeroPassiveTier(unitOrHero) {
+    const id = unitOrHero?.heroRef?.id || unitOrHero?.id;
+    if (!id || !MetaSystem.HERO_PASSIVES[id]) return 0;
+    return (meta.heroPassiveTiers && meta.heroPassiveTiers[id]) || 1;
+  }
+
+  function hasRelic(relicId) {
+    return !!(Array.isArray(campaign.relics) && campaign.relics.includes(relicId));
+  }
+
+  function bumpComboChain(unit, label, color = '#00f0ff') {
+    state.comboChain = (state.comboChain || 0) + 1;
+    if (state.stats) state.stats.combos = (state.stats.combos || 0) + 1;
+    SFX.comboChime(state.comboChain);
+    if (dom.comboChainBadge) {
+      dom.comboChainBadge.textContent = `CHAIN ×${state.comboChain}`;
+      dom.comboChainBadge.classList.remove('hidden');
+    }
+    if (unit && unit.drawX !== undefined) {
+      spawnPopup(unit, label, color, -16);
+    }
+  }
+
+  function renderRelicBar() {
+    if (!dom.relicBar) return;
+    const list = Array.isArray(campaign.relics) ? campaign.relics : [];
+    if (list.length === 0) {
+      dom.relicBar.classList.add('hidden');
+      dom.relicBar.innerHTML = '';
+      return;
+    }
+    dom.relicBar.classList.remove('hidden');
+    dom.relicBar.innerHTML = list
+      .map((rid) => {
+        const r = MetaSystem.RUN_RELICS.find((x) => x.id === rid);
+        if (!r) return '';
+        return `<span class="relic-chip" style="--neon-c:${r.color};" title="${escapeHtml(r.name + ': ' + r.desc)}">${r.icon} ${escapeHtml(r.name)}</span>`;
+      })
+      .join('');
+  }
+
+  function canAnyHeroUpgradePassive() {
+    const shards = meta.aetherShards || 0;
+    return Object.keys(MetaSystem.HERO_PASSIVES).some((hid) => {
+      const cur = (meta.heroPassiveTiers && meta.heroPassiveTiers[hid]) || 1;
+      const cost = MetaSystem.PASSIVE_TIER_COSTS[cur + 1];
+      return !!cost && shards >= cost;
+    });
+  }
+
+  const HUB_BARKS = [
+    { speaker: 'Gunnar', job: 'knight', line: 'Birch tea’s hot, cloaks are dry, and Torsten’s gate chain is already rattling up the pass. Check your buckles.' },
+    { speaker: 'Signe', job: 'archer', line: 'Counted my red wool braids again. One’s gone, and the trail cairns are still bare. Stop saying it’s mountain sickness.' },
+    { speaker: 'Mikkel', job: 'blackmage', line: 'Three filed notches on my Oathstone, still biting my palm. This mountain’s just a jammed bellows—we can crack it.' },
+    { speaker: 'Hilda', job: 'whitemage', line: 'Finish the warm cup before we step into the wind. And if we reach Solstice Crown... let me speak to Audun first.' },
+    { speaker: 'Gunnar', job: 'knight', line: 'Woke up flexing frost out of my shield hand right where that lance caught me. Fine—we take the high ledge this time.' },
+    { speaker: 'Mikkel', job: 'blackmage', line: 'Once Rimeglass is quenched twice, the Still Solstice can’t wipe the craft. Hand me another Oathstone.' },
+  ];
+  let hubBarkIdx = 0;
+
+  function renderHubBark() {
+    if (!dom.hubBarkStrip) return;
+    const b = HUB_BARKS[hubBarkIdx % HUB_BARKS.length];
+    dom.hubBarkStrip.innerHTML = `
+      ${renderPortraitImg(b.speaker, b.job, 'hub-bark-portrait', b.speaker)}
+      <div class="hub-bark-body">
+        <strong class="hub-bark-speaker">${escapeHtml(b.speaker)}</strong>
+        <span class="hub-bark-quote">“${escapeHtml(b.line)}”</span>
+      </div>
+      <span class="hub-bark-next" aria-hidden="true">▸</span>
+    `;
+  }
+
+  if (dom.hubBarkStrip) {
+    dom.hubBarkStrip.addEventListener('click', () => {
+      hubBarkIdx = (hubBarkIdx + 1) % HUB_BARKS.length;
+      SFX.cursor();
+      renderHubBark();
+    });
+  }
+
+  function refreshHubUI() {
+    if (!dom.hubMetaBar) return;
+    renderHubBark();
+    const q = meta.quadrantCounts || {};
+    dom.hubMetaBar.innerHTML = `
+      <span class="quad-pill" style="border-color:#00f0ff;color:#8bf7ff;box-shadow:0 0 8px rgba(0,240,255,0.4);">◈ ${meta.aetherShards || 0} Oathstones</span>
+      <span class="quad-pill q-melee">⚔ Steel: ${q.melee || 0}</span>
+      <span class="quad-pill q-ranged">🏹 Hunt: ${q.ranged || 0}</span>
+      <span class="quad-pill q-magic">✦ Lore: ${q.magic || 0}</span>
+      <span class="quad-pill q-utility">⏳ Wind: ${q.utility || 0}</span>
+      <span class="quad-pill">🏆 Cleared: ${meta.runsCleared || 0}</span>
+      <span class="quad-pill">Jobs: ${Object.values(JOBS).filter((j) => isJobUnlocked(j.id)).length}/${Object.keys(JOBS).length}</span>
+    `;
+    if (dom.hubShrineBadge) {
+      dom.hubShrineBadge.classList.toggle('hidden', !canAnyHeroUpgradePassive());
+    }
+    if (dom.hubTutBadge) {
+      dom.hubTutBadge.classList.toggle('hidden', !!meta.tutorialDone);
+    }
+    const daily = MetaSystem.getDailyChallengeInfo();
+    if (dom.dailyClimbMeta) {
+      const done = meta.bestDaily === daily.dateStr ? ' • ✓ Cleared Today' : '';
+      dom.dailyClimbMeta.textContent = `${daily.dateStr} • Mutator: ${daily.mutator.name} (${daily.mutator.desc})${done}`;
+    }
+    const saved = MetaSystem.loadActiveRun();
+    if (dom.btnResumeRun) {
+      if (saved && saved.runActive) {
+        dom.btnResumeRun.classList.remove('hidden');
+        const modeTag = saved.isDaily ? `Daily ${saved.seed}` : `Ascension ${saved.ascension || 0}`;
+        dom.resumeRunMeta.textContent = `Node ${Math.min(RUN_NODES.length, (saved.runNode || 0) + 1)}/${RUN_NODES.length} • ${saved.gil} Hacksilver • ${modeTag} • ${saved.baseEnergy || 2} EN`;
+      } else {
+        dom.btnResumeRun.classList.add('hidden');
+      }
+    }
+  }
+
+  function mergeAdjacentCards(unit, announce = true, depth = 0) {
+    if (!unit || !Array.isArray(unit.hand) || depth > 6) return;
+    let mergedAny = true;
+    let safety = 0;
+    let pendingDraws = 0;
+    while (mergedAny && safety++ < 24) {
+      mergedAny = false;
+      for (let i = 0; i < unit.hand.length - 1; i++) {
+        const a = unit.hand[i];
+        const b = unit.hand[i + 1];
+        if (!a || !b) continue;
+        if (a.cardId === b.cardId && a.rank < 3 && b.rank < 3) {
+          const newRank = Math.min(3, a.rank + b.rank);
+          const merged = {
+            uid: `${a.uid}_m${newRank}`,
+            cardId: a.cardId,
+            rank: newRank,
+            upgraded: a.upgraded || b.upgraded,
+            _justMerged: true,
+          };
+          unit.hand.splice(i, 2, merged);
+          mergedAny = true;
+
+          // Enemy passive: Vigilant Perch (+8 Block on merge)
+          if (unit.passive === 'vigilantAim') {
+            addUnitBlock(unit, 8);
+          }
+
+          // Hero Renown passive: Stormcaller Storm Charge (+1 Storm Charge on merge)
+          if (heroHasPassive(unit, 'leyline')) {
+            unit.arcaneCharge = Math.min(3, (unit.arcaneCharge || 0) + 1);
+            if (unit.drawX !== undefined) spawnPopup(unit, '+1 STORM CHARGE', '#b58cff', -18);
+          }
+
+          // Hero Innate Passive: Mikkel Kindled Craft (Fuse → CT, Draw, and ★★★ → +1 EN!)
+          if (unit.id === 'p_mordecai' && unit.team === 'player' && state.stage) {
+            const tier = getHeroPassiveTier(unit);
+            const maxTrig = tier >= 3 ? 2 : 1;
+            if ((unit.synthesisCountTurn || 0) < maxTrig) {
+              unit.synthesisCountTurn = (unit.synthesisCountTurn || 0) + 1;
+              const ctGain = tier >= 2 ? 20 : 15;
+              unit.ct = Math.min(100, unit.ct + ctGain);
+              let label = `KINDLED +${ctGain} CT`;
+              if (tier >= 2) {
+                pendingDraws++;
+                label += ' +DRAW';
+              }
+              if (tier >= 3 && newRank >= 3) {
+                unit.energy += 1;
+                label += ' +1 EN!';
+              }
+              bumpComboChain(unit, label, '#d946ff');
+              addLog(`✦ Mikkel's Kindled Craft triggered: ${label}!`, 'player');
+            }
+          }
+
+          // Run Relic: Frostbite Vow (Every Card Merge heals +8 HP)
+          if (unit.team === 'player' && state.stage && hasRelic('frostbiteVow')) {
+            const healAmt = Math.min(8, unit.maxHp - unit.hp);
+            unit.hp += healAmt;
+            if (unit.drawX !== undefined) {
+              const ft = getTile(unit.x, unit.y);
+              vfx3d.spawnSpell('relic', [tileToScreen(unit.x, unit.y, ft ? ft.height : 0)], null, 1);
+              spawnPopup(unit, `+${healAmt || 8} VOW HP`, '#8bf7ff', -20);
+            }
+          }
+
+          if (state.isTutorial && unit.team === 'player' && state.tutorialStep === 1) {
+            advanceTutorialStep(2);
+          }
+
+          if (announce && state.stage) {
+            const res = resolveCard(merged);
+            SFX.merge(newRank);
+            addLog(`${unit.name} merged ${res.stars} ${res.displayName}!`, unit.team);
+            if (unit.drawX !== undefined) {
+              spawnPopup(unit, `${res.stars} ${res.displayName}!`, res.rank === 3 ? '#ff9ef5' : '#ffe45e', -8);
+              const t = getTile(unit.x, unit.y);
+              vfx3d.spawnSpell('buff', [tileToScreen(unit.x, unit.y, t ? t.height : 0)], null, newRank);
+            }
+          }
+          break;
+        }
+      }
+    }
+    if (pendingDraws > 0 && depth < 6) {
+      drawCards(unit, pendingDraws, false, depth + 1);
+    }
+  }
+
+  function shiftCardInHand(unit, idx, dir) {
+    if (state.cardAnimLock || state.mode !== 'hand') return;
+    if (!unit || unit.team !== 'player' || unit.isFamiliar) return;
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= unit.hand.length) return;
+    if (unit.freeShiftsLeft <= 0 && unit.energy < 1) {
+      SFX.cancel();
+      return;
+    }
+    if (unit.freeShiftsLeft > 0) unit.freeShiftsLeft--;
+    else unit.energy--;
+
+    const tmp = unit.hand[idx];
+    unit.hand[idx] = unit.hand[targetIdx];
+    unit.hand[targetIdx] = tmp;
+    unit.hand[targetIdx]._justShifted = dir;
+    SFX.cursor();
+    // Run Relic: Skald's Warhorn (Every Card Shift grants +4 Block)
+    if (unit.team === 'player' && hasRelic('skaldHorn')) {
+      addUnitBlock(unit, 4);
+      if (unit.drawX !== undefined) {
+        const st = getTile(unit.x, unit.y);
+        vfx3d.spawnSpell('relic', [tileToScreen(unit.x, unit.y, st ? st.height : 0)], null, 1);
+        spawnPopup(unit, 'HORN +4 BLK', '#ffe45e', -14);
+      }
+    }
+    mergeAdjacentCards(unit, true);
+    updateActiveCard();
+    renderHandDock();
+  }
+
+  function drawCards(unit, count, announceMerge = true, depth = 0) {
+    let drawnCount = 0;
+    for (let i = 0; i < count; i++) {
+      if (unit.hand.length >= 6) break;
+      if (unit.drawPile.length === 0) {
+        if (unit.discardPile.length === 0) break;
+        unit.drawPile = shuffle(unit.discardPile);
+        unit.discardPile = [];
+      }
+      const card = unit.drawPile.pop();
+      card._justDrawn = true;
+      card._drawDelay = drawnCount * 65;
+      unit.hand.push(card);
+      if (unit.team === 'player' && state.stage) {
+        setTimeout(() => SFX.drawCard(), drawnCount * 65);
+      }
+      drawnCount++;
+    }
+    mergeAdjacentCards(unit, announceMerge, depth);
+  }
+
+  function discardHand(unit) {
+    while (unit.hand.length > 0) {
+      const c = unit.hand.pop();
+      c.rank = 1; // merged ranks reset on discard so copies re-merge next cycle
+      unit.discardPile.push(c);
+    }
+  }
+
+  // ---------- Pathfinding & Ranges ----------
+
+  function computeMoveTiles(unit, maxSteps = unit.move) {
+    const map = new Map();
+    const startKey = tileKey(unit.x, unit.y);
+    map.set(startKey, [{ x: unit.x, y: unit.y }]);
+    if (maxSteps <= 0) return map;
+
+    const queue = [{ x: unit.x, y: unit.y, cost: 0 }];
+    const bestCost = new Map([[startKey, 0]]);
+
+    while (queue.length > 0) {
+      queue.sort((a, b) => a.cost - b.cost);
+      const cur = queue.shift();
+      const curTile = getTile(cur.x, cur.y);
+      const curPath = map.get(tileKey(cur.x, cur.y));
+
+      for (const d of FACING_VECS) {
+        const nx = cur.x + d.x;
+        const ny = cur.y + d.y;
+        const nextTile = getTile(nx, ny);
+        if (!nextTile) continue;
+        if (!TERRAIN_INFO[nextTile.terrain].walkable) continue;
+        const prop = getPropAt(nx, ny);
+        if (prop && prop.solid) continue;
+        if (Math.abs(nextTile.height - curTile.height) > unit.jump) continue;
+
+        const occupant = getUnitAt(nx, ny, false);
+        if (occupant && occupant.team !== unit.team) continue;
+
+        const nextCost = cur.cost + 1;
+        if (nextCost > maxSteps) continue;
+
+        const k = tileKey(nx, ny);
+        if (!bestCost.has(k) || nextCost < bestCost.get(k)) {
+          bestCost.set(k, nextCost);
+          map.set(k, [...curPath, { x: nx, y: ny }]);
+          queue.push({ x: nx, y: ny, cost: nextCost });
+        }
+      }
+    }
+
+    for (const u of state.units) {
+      if (!u.crystallized && u !== unit) {
+        map.delete(tileKey(u.x, u.y));
+      }
+    }
+    return map;
+  }
+
+  function getActionSpec(unit, pending) {
+    if (!pending || pending.kind === 'attack') {
+      const unitTile = getTile(unit.x, unit.y);
+      const bonusRange = unit.attackType === 'ranged' && unitTile ? Math.floor(unitTile.height / 2) : 0;
+      return {
+        name: 'Attack',
+        rangeMin: unit.rangeMin,
+        rangeMax: unit.rangeMax + bonusRange,
+        aoe: 0,
+        power: 1.0,
+        type: unit.attackType,
+        target: 'enemy',
+        vfx: unit.attackType === 'ranged' ? 'arrow' : 'slash',
+      };
+    }
+    if (pending.kind === 'card') {
+      const c = pending.card;
+      const unitTile = getTile(unit.x, unit.y);
+      const galeBonus = campaign.runActive && campaign.mutator === 'highGale' && c.type === 'ranged' ? 1 : 0;
+      const bonusRange = (c.type === 'ranged' && unitTile ? Math.floor(unitTile.height / 2) : 0) + galeBonus;
+      return { ...c, name: c.displayName, rangeMax: c.rangeMax + bonusRange };
+    }
+    if (pending.kind === 'skill') return pending.skill;
+    return pending.item;
+  }
+
+  function computeTargetTiles(unit, spec) {
+    const set = new Set();
+    for (let y = 0; y < GRID_N; y++) {
+      for (let x = 0; x < GRID_N; x++) {
+        const dist = manhattan(unit.x, unit.y, x, y);
+        if (dist >= spec.rangeMin && dist <= spec.rangeMax) {
+          set.add(tileKey(x, y));
+        }
+      }
+    }
+    return set;
+  }
+
+  function computeAoeTiles(cx, cy, aoeRadius) {
+    const set = new Set();
+    if (!getTile(cx, cy)) return set;
+    set.add(tileKey(cx, cy));
+    if (aoeRadius === 1) {
+      for (const d of FACING_VECS) {
+        const nx = cx + d.x;
+        const ny = cy + d.y;
+        if (getTile(nx, ny)) set.add(tileKey(nx, ny));
+      }
+    } else if (aoeRadius >= 2) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (getTile(nx, ny)) set.add(tileKey(nx, ny));
+        }
+      }
+    }
+    return set;
+  }
+
+  // ---------- Combat & Block Math ----------
+
+  function getAttackAngleBonus(attacker, defender) {
+    if (attacker === defender) return { label: null, hitMod: 0, dmgMod: 1 };
+    const vx = attacker.x - defender.x;
+    const vy = attacker.y - defender.y;
+    const len = Math.hypot(vx, vy);
+    if (len === 0) return { label: null, hitMod: 0, dmgMod: 1 };
+    const f = FACING_VECS[defender.facing];
+    const cos = (vx * f.x + vy * f.y) / len;
+    if (cos <= -0.45) {
+      // Vance's Vanguard's Oath: Immune to Backstab bonus!
+      if (defender.id === 'p_vance') return { label: null, hitMod: 0, dmgMod: 1 };
+      return { label: 'BACKSTAB', hitMod: 30, dmgMod: 1.35 };
+    }
+    if (cos < 0.45) return { label: 'FLANK', hitMod: 15, dmgMod: 1.15 };
+    return { label: null, hitMod: 0, dmgMod: 1 };
+  }
+
+  function previewActionOnUnit(attacker, target, spec) {
+    const tags = [];
+    if (spec.type === 'revive') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['REVIVE'] };
+    if (spec.type === 'itemHeal') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['ITEM'] };
+    if (spec.type === 'itemEnergy') return { isHeal: true, isEnergy: true, amount: spec.energyAmount, hit: 100, tags: ['+ENERGY'] };
+    if (spec.type === 'remedy') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['CURE'] };
+    if (spec.type === 'itemDmg') return { isHeal: false, amount: spec.dmgAmount, hit: 100, tags: ['FIRE ITEM'] };
+    if (spec.type === 'heal') {
+      let raw = Math.round(attacker.mag * spec.power);
+      if (heroHasPassive(attacker, 'innerChi')) raw = Math.round(raw * 1.25);
+      if (attacker.id === 'p_lyra' && attacker.momentumReady) {
+        const tier = getHeroPassiveTier(attacker);
+        const mult = tier === 1 ? 1.2 : tier === 2 ? 1.3 : 1.4;
+        raw = Math.round(raw * mult);
+        tags.push(`STRIDE +${Math.round((mult - 1) * 100)}%`);
+      }
+      if (spec.block) tags.push(`+${spec.block} BLK`);
+      if (getTileLight(attacker.x, attacker.y).warm > 0) {
+        raw = Math.round(raw * 1.1);
+        tags.push('HEARTH LIT +10%');
+      }
+      return { isHeal: true, amount: Math.max(14, raw), hit: 100, tags: ['HEAL', ...tags] };
+    }
+    if (spec.type === 'block') {
+      return { isHeal: true, isBlock: true, amount: spec.block || 10, hit: 100, tags: [`+${spec.block} BLK`] };
+    }
+    if (spec.type === 'buff' || spec.type === 'utility') {
+      const utags = [];
+      if (spec.ctBoost) utags.push(`+${spec.ctBoost} CT`);
+      if (spec.block) utags.push(`+${spec.block} BLK`);
+      if (spec.buff) utags.push('BUFF');
+      if (spec.draw) utags.push(`DRAW ${spec.draw}`);
+      return { isHeal: true, isBuff: true, amount: 0, hit: 100, tags: utags.length ? utags : ['UTILITY'] };
+    }
+
+    const aTile = getTile(attacker.x, attacker.y);
+    const tTile = getTile(target.x, target.y);
+    const heightDiff = spec.ignoreHeight ? 0 : (aTile ? aTile.height : 0) - (tTile ? tTile.height : 0);
+
+    let atkStat = spec.type === 'mag' ? attacker.mag : attacker.atk;
+    if (spec.type !== 'mag') {
+      if (attacker.passive === 'tacticianFury' && attacker.hp < attacker.maxHp * 0.5) {
+        atkStat = Math.round(atkStat * 1.2);
+      }
+      if (attacker.buffs.atkUp > 0) atkStat = Math.round(atkStat * 1.3);
+      if (attacker.buffs.atkDown > 0) atkStat = Math.round(atkStat * 0.75);
+    }
+
+    let defStat = spec.type === 'mag' ? Math.round(target.def * 0.6) : target.def;
+    if (target.buffs.defUp > 0) defStat = Math.round(defStat * 1.35);
+    if (target.buffs.defDown > 0) defStat = Math.round(defStat * 0.7);
+    if (spec.ignoreDef) defStat = Math.round(defStat * (1 - spec.ignoreDef));
+
+    let baseDmg = Math.max(6, atkStat * spec.power - defStat * 0.6);
+
+    if (heightDiff > 0) {
+      const hasPlume = hasRelic('valkyrieFeather') && attacker.team === 'player';
+      const hBonus = Math.min(hasPlume ? 0.9 : 0.45, heightDiff * (hasPlume ? 0.3 : 0.15)) + (heroHasPassive(attacker, 'highDive') ? 0.15 : 0);
+      baseDmg *= 1 + hBonus;
+      tags.push(`HIGH +${Math.round(hBonus * 100)}%`);
+    } else if (heightDiff < 0) {
+      const hPen = Math.min(0.25, Math.abs(heightDiff) * 0.1);
+      baseDmg *= 1 - hPen;
+      tags.push(`UPHILL -${Math.round(hPen * 100)}%`);
+    }
+
+    // Arcane Charge (Black Mage burn / Leyline Echo)
+    if (spec.type === 'mag' && (attacker.arcaneCharge || 0) > 0) {
+      const acBonus = 0.35 * attacker.arcaneCharge;
+      baseDmg *= 1 + acBonus;
+      tags.push(`STORM +${Math.round(acBonus * 100)}%`);
+    }
+
+    // Samurai Bushido JP passive (+20% physical DMG while at 0 Block)
+    if (spec.type !== 'mag' && attacker.block === 0 && heroHasPassive(attacker, 'bushido')) {
+      baseDmg *= 1.2;
+      tags.push('BUSHIDO +20%');
+    }
+
+    // Lyra Innate Passive: Momentum (+20% / +30% / +40% DMG after moving 2+ tiles)
+    if (attacker.id === 'p_lyra' && attacker.momentumReady) {
+      const tier = getHeroPassiveTier(attacker);
+      const mult = tier === 1 ? 1.2 : tier === 2 ? 1.3 : 1.4;
+      baseDmg *= mult;
+      tags.push(`STRIDE +${Math.round((mult - 1) * 100)}%`);
+    }
+
+    // Vance Innate Passive Tier II+: +15% DMG while adjacent to an ally
+    if (attacker.id === 'p_vance' && getHeroPassiveTier(attacker) >= 2) {
+      const range = hasRelic('oathBanner') ? 2 : 1;
+      const hasAdjAlly = state.units.some(
+        (al) => al !== attacker && al.team === attacker.team && !al.ko && !al.crystallized && manhattan(attacker.x, attacker.y, al.x, al.y) <= range
+      );
+      if (hasAdjAlly) {
+        baseDmg *= 1.15;
+        tags.push('OATH +15%');
+      }
+    }
+
+    let hit = spec.type === 'mag' ? 95 : 85;
+    let angle = { label: null, hitMod: 0, dmgMod: 1 };
+    if (spec.type !== 'mag') {
+      angle = getAttackAngleBonus(attacker, target);
+      if (angle.label) {
+        baseDmg *= angle.dmgMod;
+        if (spec.bonusFlank) baseDmg *= spec.bonusFlank;
+        hit += angle.hitMod;
+        tags.push(`${angle.label} +${Math.round((angle.dmgMod - 1) * 100)}%`);
+      }
+      hit -= TERRAIN_INFO[tTile.terrain].evade || 0;
+    }
+
+    // Class Downfall vulnerabilities on target (stored as multipliers e.g. 1.2 = +20%)
+    const df = JOBS[target.job]?.downfall;
+    if (df) {
+      if (df.magicVuln && spec.type === 'mag') {
+        baseDmg *= df.magicVuln;
+        tags.push(`MAG VULN +${Math.round((df.magicVuln - 1) * 100)}%`);
+      }
+      if (df.physVuln && spec.type !== 'mag') {
+        baseDmg *= df.physVuln;
+        tags.push(`PHYS VULN +${Math.round((df.physVuln - 1) * 100)}%`);
+      }
+      if (df.rangedVuln && spec.type === 'ranged') {
+        baseDmg *= df.rangedVuln;
+        tags.push(`RNG VULN +${Math.round((df.rangedVuln - 1) * 100)}%`);
+      }
+      if (df.meleeVuln && spec.type === 'phys') {
+        baseDmg *= df.meleeVuln;
+        tags.push(`MELEE VULN +${Math.round((df.meleeVuln - 1) * 100)}%`);
+      }
+      if (df.flankVuln && angle.label) {
+        baseDmg *= df.flankVuln;
+        tags.push(`EXPOSED +${Math.round((df.flankVuln - 1) * 100)}%`);
+      }
+    }
+
+    // Daily Mutator combat modifiers
+    if (campaign.runActive && campaign.mutator) {
+      if (campaign.mutator === 'highGale' && spec.type === 'ranged') {
+        baseDmg *= 1.15;
+        tags.push('GALE +15%');
+      } else if (campaign.mutator === 'arcaneStorm' && spec.type === 'mag') {
+        baseDmg *= 1.2;
+        tags.push('STORM +20%');
+      } else if (campaign.mutator === 'bloodMoon') {
+        baseDmg *= 1.15;
+        tags.push('BLOOD +15%');
+      }
+    }
+
+    if ((target.parry || 0) > 0 && (spec.aoe || 0) === 0) {
+      tags.unshift('PARRY!');
+    }
+
+    // Run Relic: Frostbite Crown (+25% SHATTER DMG vs enemies on Frosted tiles!)
+    if (hasRelic('frostCrown') && attacker.team === 'player' && state.hazards.get(tileKey(target.x, target.y))?.kind === 'frost') {
+      baseDmg *= 1.25;
+      tags.push('SHATTER +25%');
+    }
+
+    // Run Relic: Overcharge Prism (Every 3rd card played in a turn deals +35% DMG!)
+    if (hasRelic('aetherPrism') && attacker.team === 'player' && (state.cardsPlayedTurn + 1) % 3 === 0) {
+      baseDmg *= 1.35;
+      tags.push('OVERCHARGE +35%');
+    }
+
+    // Run Relic: Tactician Monocle (+20% extra Flank/Backstab DMG)
+    if (hasRelic('tacticianMonocle') && attacker.team === 'player' && angle.label) {
+      baseDmg *= 1.2;
+      tags.push('MONOCLE +20%');
+    }
+
+    // Corrupted Relic: Blight Fangs (+30% DMG, -5 HP at turn start)
+    if (hasRelic('blightFangs') && attacker.team === 'player') {
+      baseDmg *= 1.3;
+      tags.push('BLIGHT +30%');
+    }
+
+    // RTX Dynamic Light Matters! (Warm Hearth Light & Deep Shadow tactics)
+    const atkLight = getTileLight(attacker.x, attacker.y);
+    const defLight = getTileLight(target.x, target.y);
+    if (atkLight.warm > 0) {
+      hit += 5;
+      tags.push('HEARTH LIT');
+    }
+    if (defLight.total === 0) {
+      hit -= 8;
+      tags.push('SHADOW EVD');
+    }
+    if (attacker.job === 'ninja' && atkLight.total === 0) {
+      baseDmg *= 1.15;
+      tags.push('SHADOW STRIKE +15%');
+    }
+
+    if (spec.bonusUndead && target.undead) {
+      baseDmg *= spec.bonusUndead;
+      tags.push('HOLY x1.5');
+    }
+    if (spec.status === 'slow') tags.push('SLOW');
+    if (spec.status === 'defDown') tags.push('DEF-');
+    if (spec.status === 'atkDown') tags.push('ATK-');
+    const isPush = spec.id === 'shieldBash' || spec.id === 'auraBlast' || !!spec.knockback;
+    const isPull = !!spec.pull && manhattan(attacker.x, attacker.y, target.x, target.y) > 1;
+    if (isPush || isPull) {
+      tags.push(isPush ? 'PUSH' : 'PULL');
+      const ddx = isPush ? Math.sign(target.x - attacker.x) : Math.sign(attacker.x - target.x);
+      const ddy = isPush ? Math.sign(target.y - attacker.y) : Math.sign(attacker.y - target.y);
+      if (ddx !== 0 || ddy !== 0) {
+        const nx = target.x + ddx;
+        const ny = target.y + ddy;
+        const curT = getTile(target.x, target.y);
+        const destT = getTile(nx, ny);
+        const destProp = destT ? getPropAt(nx, ny) : null;
+        const destOcc = destT ? getUnitAt(nx, ny, false) : null;
+        if (destProp && !destProp.collected && destProp.kind === 'barrel') {
+          tags.push('BOOM!');
+        } else if (destProp && !destProp.collected && destProp.kind === 'icepillar') {
+          tags.push('SHATTER!');
+        } else if (!destT || !TERRAIN_INFO[destT.terrain].walkable || (destProp && destProp.solid) || destOcc) {
+          tags.push('SLAM!');
+        } else if (curT && curT.height - destT.height >= 2) {
+          tags.push('FALL!');
+        }
+      }
+    }
+
+    hit = Math.max(45, Math.min(100, Math.round(hit)));
+    const dmg = Math.max(4, Math.round(baseDmg));
+    if (dmg >= target.hp + target.block) tags.unshift('LETHAL');
+
+    return { isHeal: false, amount: dmg, hit, tags };
+  }
+
+  // ---------- Enemy Intention System ----------
+
+  function getEnemyDrawCount(u) {
+    if (u.passive === 'tacticianFury') return 5;
+    if (u.passive === 'arcaneResonance') return 4;
+    return 3;
+  }
+
+  function evaluateBestEnemyAction(aiUnit) {
+    const moveMap = computeMoveTiles(aiUnit, aiUnit.move);
+    const livingPlayers = state.units.filter((u) => u.team === 'player' && !u.ko && !u.crystallized);
+    if (livingPlayers.length === 0) return null;
+
+    const actions = [];
+    aiUnit.hand.forEach((inst, handIdx) => {
+      const card = resolveCard(inst);
+      if (!card) return;
+      if (card.cost <= aiUnit.energy && (card.target === 'enemy' || card.type === 'block')) {
+        actions.push({ kind: 'card', card, handIdx });
+      }
+    });
+    if (actions.length === 0) actions.push({ kind: 'attack' });
+
+    let bestPlan = null;
+    for (const [k, path] of moveMap.entries()) {
+      const [mx, my] = k.split(',').map(Number);
+      const origX = aiUnit.x;
+      const origY = aiUnit.y;
+      aiUnit.x = mx;
+      aiUnit.y = my;
+      const tileH = getTile(mx, my)?.height || 0;
+
+      for (const act of actions) {
+        const spec = getActionSpec(aiUnit, act);
+        if (spec.type === 'block') {
+          const score = (spec.block || 10) * 0.8 + tileH;
+          if (!bestPlan || score > bestPlan.score) {
+            bestPlan = { score, path, act, spec, tx: mx, ty: my, primaryTarget: aiUnit };
+          }
+          continue;
+        }
+        const targets = computeTargetTiles(aiUnit, spec);
+        for (const tk of targets) {
+          const [tx, ty] = tk.split(',').map(Number);
+          const aoe = computeAoeTiles(tx, ty, spec.aoe || 0);
+          let score = 0;
+          let hitsEnemy = false;
+          let primaryTarget = null;
+
+          for (const ak of aoe) {
+            const [ax, ay] = ak.split(',').map(Number);
+            const u = getUnitAt(ax, ay, false);
+            if (!u) continue;
+            if (u.team === 'player') {
+              hitsEnemy = true;
+              if (!primaryTarget || (ax === tx && ay === ty)) primaryTarget = u;
+              const prev = previewActionOnUnit(aiUnit, u, spec);
+              score += prev.amount * (prev.hit / 100);
+              if (u.hp + u.block <= prev.amount) score += 45;
+            } else if (u.team === 'enemy' && spec.aoe) {
+              score -= 22;
+            }
+          }
+
+          if (hitsEnemy) {
+            score += tileH * 2 + ((spec.rank || 1) - 1) * 8;
+            if (!bestPlan || score > bestPlan.score) {
+              bestPlan = { score, path, act, spec, tx, ty, primaryTarget };
+            }
+          }
+        }
+      }
+
+      aiUnit.x = origX;
+      aiUnit.y = origY;
+    }
+    return bestPlan;
+  }
+
+  function refreshEnemyIntents() {
+    const livingPlayers = state.units.filter((u) => u.team === 'player' && !u.ko && !u.crystallized);
+    for (const u of state.units) {
+      if (u.team !== 'enemy' || u.ko || u.crystallized) {
+        u.intent = null;
+        continue;
+      }
+      const plan = evaluateBestEnemyAction(u);
+      if (plan) {
+        const starPrefix = plan.spec.stars && plan.spec.rank > 1 ? `${plan.spec.stars} ` : '';
+        u.intent = {
+          inRangeNow: true,
+          skillName: `${starPrefix}${plan.spec.name}`,
+          targetX: plan.tx,
+          targetY: plan.ty,
+          aoe: plan.spec.aoe || 0,
+          targetName: plan.primaryTarget ? plan.primaryTarget.name : 'Tile',
+        };
+      } else if (livingPlayers.length > 0) {
+        let nearest = livingPlayers[0];
+        let bestD = Infinity;
+        for (const p of livingPlayers) {
+          const d = manhattan(u.x, u.y, p.x, p.y);
+          if (d < bestD) {
+            bestD = d;
+            nearest = p;
+          }
+        }
+        u.intent = {
+          inRangeNow: false,
+          skillName: 'Advance',
+          targetX: nearest.x,
+          targetY: nearest.y,
+          aoe: 0,
+          targetName: nearest.name,
+        };
+      } else {
+        u.intent = null;
+      }
+    }
+  }
+
+  // ---------- Stage Loading & Turn Engine ----------
+
+  const STAGE_BANTER = {
+    orbonne: [
+      { speaker: 'Torsten Redhand', team: 'enemy', line: 'Same frozen boots. Same rusted chain in the moat. Drop your Hacksilver on the planks or we toss you back down to Skarvik.' },
+      { speaker: 'Gunnar', team: 'player', line: 'Look at the bridge rail, Torsten. My shield already gouged that timber, and we haven’t crossed it yet.' },
+      { speaker: 'Torsten Redhand', team: 'enemy', line: 'Keep your ghost talk to yourself. Nobody stays buried while winter holds, and I’m not letting you break my morning.' },
+    ],
+    zirekile: [
+      { speaker: 'Signe', team: 'player', line: 'Hold on! That Frostbound spearman by the cairn—he’s wearing a red fjord scarf. Eirik? Answer me!' },
+      { speaker: 'Jarl Halvor', team: 'enemy', line: 'The dead owe no names until the Sun Beacon burns, girl. Show me steel worthy of the peak, or join our wall.' },
+      { speaker: 'Hilda', team: 'player', line: 'Five winters in the ice, Halvor, and you still bar the road to the very people trying to finish your climb.' },
+    ],
+    golgorand: [
+      { speaker: 'Commander Sigrid', team: 'enemy', line: 'Still nursing that shield hand, Gunnar? Five years in the valley and your boots still answer my horn.' },
+      { speaker: 'Gunnar', team: 'player', line: 'I stood against your lance to save starving families, Sigrid. Step off the south span or I’ll do it again.' },
+      { speaker: 'Signe', team: 'player', line: 'Save the speech for the gorge, Huskarl. She’s already bracing for a Raven Dive.' },
+    ],
+    volcanicForge: [
+      { speaker: 'Forgemaster Brand', team: 'enemy', line: 'Back on my catwalks, Mikkel? Step past that grate and I’ll sweep you into the vent with the dead ash.' },
+      { speaker: 'Mikkel', team: 'player', line: 'Your vents are roaring too hot, Brand! Look at my chalk marks on the north pillar—the reset couldn’t wipe them!' },
+      { speaker: 'Forgemaster Brand', team: 'enemy', line: 'Then you felt the rock groan when the grates cool. Raise your rod, boy—show me if the valley made you soft.' },
+    ],
+    sunkenAqueduct: [
+      { speaker: 'Sluice Warden Kora', team: 'enemy', line: 'Hands off the wheels! Press your ear to the oak before you play hero—that’s boiling water chewing through the ice cap.' },
+      { speaker: 'Mikkel', team: 'player', line: 'Flooded stone and live Rimeglass pylons. Watch your footing—one ridge bolt turns this whole chamber lethal.' },
+      { speaker: 'Sluice Warden Kora', team: 'enemy', line: 'Better four climbers fried on the bridge than all of Skarvik washed into the sea. Drop the gate!' },
+    ],
+    astralSpire: [
+      { speaker: 'High Seer Audun', team: 'enemy', line: 'Hilda. You climbed past your own broken shields and snapped bows just to bring me fire again.' },
+      { speaker: 'Hilda', team: 'player', line: 'I pulled you off the scree twenty years ago so you’d live, Audun—not freeze the fjord to ash. Step away from the Sunstone Dial.' },
+      { speaker: 'High Seer Audun', team: 'enemy', line: 'Light the Beacon and the Sleeping Fire wakes before noon reaches the harbor. Draw steel—the dawn is turning.' },
+    ],
+  };
+
+  const BOSS_PHASE2_QUOTES = {
+    orbonne: 'My ribs remember that shield! Nobody breaks this winter—cut them down!',
+    zirekile: 'Good! Finally steel that bites! Close the shieldwall and test their oath!',
+    golgorand: 'Ha! There’s the Huskarl I trained! Clear the span—I’m taking the high air!',
+    volcanicForge: 'The rock’s shifting beneath us! Open every grate—burn the catwalks bright!',
+    sunkenAqueduct: 'You’ll drown the whole fjord! Flood the locks—light the Rimeglass!',
+    astralSpire: 'Still blind to the thaw? Then bear the mountain’s weight and wake at Ashwood Camp!',
+  };
+
+  const BANTER_SPEAKER_JOB = {
+    Gunnar: 'knight',
+    Signe: 'archer',
+    Mikkel: 'blackmage',
+    Hilda: 'whitemage',
+    'Torsten Redhand': 'brigand',
+    'Jarl Halvor': 'duskknight',
+    'Commander Sigrid': 'dragoon',
+    'Forgemaster Brand': 'duskknight',
+    'Sluice Warden Kora': 'darkmage',
+    'High Seer Audun': 'timemage',
+  };
+
+  let banterToastTimer = null;
+  function hideBanterToast() {
+    if (banterToastTimer) {
+      clearTimeout(banterToastTimer);
+      banterToastTimer = null;
+    }
+    if (dom.banterToast) dom.banterToast.classList.add('hidden');
+  }
+
+  function showBanterToast(lines) {
+    if (!dom.banterToast || !Array.isArray(lines) || lines.length === 0) return;
+    hideBanterToast();
+    const lead = lines[0];
+    const reply = lines[1];
+    const jobKey = BANTER_SPEAKER_JOB[lead.speaker] || 'squire';
+    dom.banterToast.innerHTML = `
+      ${renderPortraitImg(lead.speaker, jobKey, 'banter-portrait', lead.speaker)}
+      <div class="banter-content">
+        <div class="banter-speaker">${escapeHtml(lead.speaker)}</div>
+        <div class="banter-line">“${escapeHtml(lead.line)}”</div>
+        ${reply ? `<div class="banter-reply"><b>${escapeHtml(reply.speaker)}:</b> “${escapeHtml(reply.line)}”</div>` : ''}
+        <div class="banter-hint">Tap to dismiss</div>
+      </div>
+    `;
+    dom.banterToast.classList.remove('hidden');
+    banterToastTimer = setTimeout(hideBanterToast, 6000);
+  }
+
+  if (dom.banterToast) {
+    dom.banterToast.addEventListener('click', () => {
+      SFX.cursor();
+      hideBanterToast();
+    });
+  }
+
+  function loadStage(index, isElite = false, customStage = null) {
+    state.isFxLab = false;
+    state.isTutorial = customStage === TUTORIAL_STAGE;
+    state.tutorialStep = 0;
+    dom.fxLabPanel.classList.add('hidden');
+    dom.tutorialBanner.classList.toggle('hidden', !state.isTutorial);
+
+    state.stageIndex = index;
+    state.isEliteBattle = isElite;
+    state.stage = customStage || STAGES[index];
+    state.grid = state.stage.grid;
+    state.props = state.isTutorial
+      ? state.stage.props.map((p) => ({ ...p, collected: false }))
+      : generateProceduralProps(state.stage, rand);
+    state.rot = 0;
+    state.rotAngle = 0;
+    state.rotTargetAngle = 0;
+    resetCamera();
+    if (vfx3d.setWeather) {
+      const sid = state.stage.id || '';
+      const wKind =
+        sid === 'volcanicForge' || sid.startsWith('underpeak') || state.underpeakDepth > 0
+          ? 'embers'
+          : sid === 'sunkenAqueduct'
+          ? 'rain'
+          : sid === 'astralSpire'
+          ? 'astral'
+          : 'snow';
+      vfx3d.setWeather(wKind);
+    }
+    vfx3d.clear();
+
+    const maxEnergyBase = state.isTutorial ? 3 : campaign.runActive ? (campaign.baseEnergy || 2) : 3;
+    const maxEnergy = maxEnergyBase + (!state.isTutorial && hasRelic('rootCrown') ? 1 : 0);
+    const activeRoster = state.isTutorial
+      ? [campaign.roster[0], campaign.roster[2]].filter(Boolean)
+      : campaign.roster;
+    const players = activeRoster.map((hero, idx) => {
+      const pu = createBattleUnitFromHero(
+        hero,
+        state.stage.playerSpawns[idx],
+        state.stage.playerSpawns[idx].ct,
+        campaign.runActive && !state.isTutorial,
+        maxEnergy
+      );
+      if (!state.isTutorial && hasRelic('rootCrown')) {
+        pu.maxHp = Math.max(20, Math.round(pu.maxHp * 0.85));
+        pu.hp = Math.min(pu.hp, pu.maxHp);
+      }
+      return pu;
+    });
+    if (state.isTutorial && players[0]) {
+      // Stack Gunnar's opening hand for Step Move -> Shift & Fuse -> Knockback!
+      players[0].hand = [
+        { uid: 'tut_1', cardId: 'bladeSlash', rank: 1, upgraded: false },
+        { uid: 'tut_2', cardId: 'shieldBash', rank: 1, upgraded: false },
+        { uid: 'tut_3', cardId: 'bladeSlash', rank: 1, upgraded: false },
+        { uid: 'tut_4', cardId: 'quickstep', rank: 1, upgraded: false },
+      ];
+      players[0]._tutorialStacked = true;
+      // Stack Mikkel's opening hand for Glacis + Ignis Elemental Melt!
+      if (players[1]) {
+        players[1].hand = [
+          { uid: 'tut_m1', cardId: 'blizzard', rank: 1, upgraded: false },
+          { uid: 'tut_m2', cardId: 'fire', rank: 1, upgraded: false },
+          { uid: 'tut_m3', cardId: 'bolt', rank: 1, upgraded: false },
+          { uid: 'tut_m4', cardId: 'manaSurge', rank: 1, upgraded: false },
+        ];
+        players[1]._tutorialStacked = true;
+      }
+    }
+
+    const enemies = state.stage.buildEnemies();
+    const ascMult = campaign.runActive && !state.isTutorial ? 1 + (campaign.ascension || 0) * 0.12 : 1;
+    enemies.forEach((e) => {
+      if (isElite) {
+        e.maxHp = Math.round(e.maxHp * 1.15);
+        e.atk = Math.round(e.atk * 1.12);
+      }
+      if (ascMult > 1) {
+        e.maxHp = Math.round(e.maxHp * ascMult);
+        e.atk = Math.round(e.atk * ascMult);
+      }
+      e.hp = e.maxHp;
+      e.energy = 3;
+      drawCards(e, getEnemyDrawCount(e), false);
+    });
+    state.units = [...players, ...enemies];
+    if (SFX.startMusic) {
+      const bossBattle = enemies.some((e) => e.boss || e.job === 'duskknight');
+      const musicMode =
+        (state.stage.id || '').startsWith('underpeak') || state.underpeakDepth > 0 ? 'underpeak' : bossBattle ? 'boss' : 'battle';
+      SFX.startMusic(musicMode);
+    }
+
+    state.rot = 0;
+    state.rotAngle = 0;
+    state.rotTargetAngle = 0;
+    resetCamera();
+    if (vfx3d.setWeather) {
+      const sid = state.stage.id || '';
+      const wKind =
+        sid === 'volcanicForge' || sid.startsWith('underpeak') || state.underpeakDepth > 0
+          ? 'embers'
+          : sid === 'sunkenAqueduct'
+          ? 'rain'
+          : sid === 'astralSpire'
+          ? 'astral'
+          : 'snow';
+      vfx3d.setWeather(wKind);
+    }
+    state.burnMode = false;
+    state.activeUnit = null;
+    state.turnCount = 0;
+    state.mode = 'idle';
+    state.logs = [];
+    state.particles = [];
+    state.popups = [];
+    state.projectiles = [];
+    state.hazards.clear();
+    state.tileDecals.clear();
+    state.cineZoom = 1;
+    state.stats = { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0, combos: 0 };
+    state.hoverTile = { x: players[0].x, y: players[0].y };
+
+    dom.titleOverlay.classList.add('hidden');
+    dom.runOverlay.classList.add('hidden');
+    dom.draftOverlay.classList.add('hidden');
+    dom.endOverlay.classList.add('hidden');
+    dom.partyOverlay.classList.add('hidden');
+    dom.topHud.classList.remove('hidden');
+    dom.combatLog.classList.remove('hidden');
+    dom.activeCard.classList.remove('hidden');
+    dom.forecastCard.classList.remove('hidden');
+    const ascTag = campaign.runActive && !state.isTutorial && campaign.ascension > 0 ? ` [ASC ${campaign.ascension}]` : '';
+    dom.stageName.textContent = (isElite ? '★ ELITE: ' : '') + state.stage.title + ascTag;
+    renderRelicBar();
+    state.comboChain = 0;
+    if (dom.comboChainBadge) dom.comboChainBadge.classList.add('hidden');
+
+    if (hasRelic('aetherBattery')) {
+      players.forEach((p) => {
+        p.arcaneCharge = Math.min(3, (p.arcaneCharge || 0) + 1);
+      });
+    }
+    if (hasRelic('shadowCloak')) {
+      players.forEach((p) => {
+        p.parry = Math.min(2, (p.parry || 0) + 1);
+      });
+    }
+
+    addLog(`${state.stage.title} — ${state.stage.subtitle}`, 'system');
+    const banter = !state.isTutorial && STAGE_BANTER[state.stage.id];
+    if (banter) {
+      banter.forEach((b) => addLog(`${b.speaker}: "${b.line}"`, b.team));
+      showBanterToast(banter);
+    } else {
+      hideBanterToast();
+    }
+    if (state.isTutorial) updateTutorialBanner();
+    refreshEnemyIntents();
+    advanceToNextTurn();
+  }
+
+  function simulateTurnQueue(count = 7) {
+    const alive = state.units.filter((u) => !u.ko && !u.crystallized);
+    if (alive.length === 0) return [];
+    const sim = alive.map((u) => ({
+      unit: u,
+      ct: u.ct,
+      spd: Math.max(4, u.buffs.slow > 0 ? Math.floor(u.spd * 0.65) : u.spd),
+    }));
+    const order = [];
+    if (state.activeUnit && !state.activeUnit.ko) order.push(state.activeUnit);
+    let guard = 0;
+    while (order.length < count && guard < 400) {
+      guard++;
+      let ready = sim.filter((s) => s.ct >= 100);
+      if (ready.length === 0) {
+        sim.forEach((s) => (s.ct += s.spd));
+        ready = sim.filter((s) => s.ct >= 100);
+      }
+      if (ready.length > 0) {
+        ready.sort((a, b) => b.ct - a.ct || b.spd - a.spd);
+        const pick = ready[0];
+        pick.ct -= 100;
+        order.push(pick.unit);
+      }
+    }
+    return order;
+  }
+
+  function renderTurnQueue() {
+    const order = simulateTurnQueue(7);
+    dom.turnOrder.innerHTML = order
+      .map(
+        (u, idx) => `
+      <div class="turn-pip ${u.team} ${u.isFamiliar ? 'familiar' : ''} ${idx === 0 ? 'active' : ''}" title="${escapeHtml(u.name)} (${escapeHtml(u.jobTitle)})">
+        ${renderPortraitImg(u, u.job, '', u.name)}
+        <span class="pip-idx">${idx === 0 ? '★' : idx + 1}</span>
+      </div>`
+      )
+      .join('');
+  }
+
+  function checkBattleEnd() {
+    const playersAlive = state.units.some((u) => u.team === 'player' && !u.isFamiliar && !u.ko && !u.crystallized);
+    const enemiesAlive = state.units.some((u) => u.team === 'enemy' && !u.ko && !u.crystallized);
+    if (!enemiesAlive) {
+      finishBattle(true);
+      return true;
+    }
+    if (!playersAlive) {
+      finishBattle(false);
+      return true;
+    }
+    return false;
+  }
+
+  function finishBattle(victory) {
+    state.mode = 'ended';
+    hideBattleControls();
+
+    // Persist HP during Roguelike Run
+    if (campaign.runActive) {
+      state.units.forEach((u) => {
+        if (u.heroRef) {
+          u.heroRef.hpPersist = u.ko ? 1 : u.hp;
+        }
+      });
+    }
+
+    if (victory) {
+      SFX.victory();
+      if (state.isTutorial) {
+        const firstTime = !meta.tutorialDone;
+        if (firstTime) {
+          meta.aetherShards = (meta.aetherShards || 0) + 25;
+          meta.tutorialDone = true;
+          MetaSystem.saveMeta(meta);
+          SFX.shardGain();
+          refreshHubUI();
+        }
+        dom.tutorialBanner.classList.add('hidden');
+        dom.endOverlay.classList.remove('hidden');
+        dom.endCrest.textContent = '✦ TRAINING COMPLETE ✦';
+        dom.endTitle.textContent = 'Ashwood Training Yard Mastered!';
+        dom.endDesc.textContent =
+          'You mastered Moving, Shifting & Fusing, Knockback, Elemental Melt, Class Burns, and Facing.' +
+          (firstTime ? ' First-clear reward: +25 ◈ Oathstones!' : ' Ready for Mount Varde!');
+        dom.btnNextStage.classList.add('hidden');
+      } else {
+        const gilGain = (state.isEliteBattle ? 110 : 70) + state.stats.kos * 10;
+        campaign.gil += gilGain;
+        campaign.roster.forEach((h) => (h.jp += 35));
+        state.stats.jpEarned += 35;
+
+        // Award permanent Aether Shards (◈) with crisp breakdown!
+        const shardParts = [{ label: 'Clear', amt: 15 }];
+        if (state.isEliteBattle) shardParts.push({ label: 'Elite', amt: 20 });
+        if (state.stage.id === 'golgorand') shardParts.push({ label: 'Boss', amt: 30 });
+        if (state.stage.id === 'astralSpire') shardParts.push({ label: 'Apex Boss', amt: 45 });
+        if (state.underpeakDepth > 0) shardParts.push({ label: `Underpeak -${state.underpeakDepth}`, amt: 20 + state.underpeakDepth * 5 });
+        const noKo = state.units.filter((u) => u.team === 'player' && !u.isFamiliar).every((u) => !u.ko);
+        if (noKo) shardParts.push({ label: 'No-KO', amt: 10 });
+        const masteryAmt = Math.min(25, (state.stats.combos || 0) * 5);
+        if (masteryAmt > 0) shardParts.push({ label: `Mastery (${state.stats.combos})`, amt: masteryAmt });
+        if (campaign.runActive && campaign.ascension > 0) {
+          shardParts.push({ label: `ASC ${campaign.ascension}`, amt: campaign.ascension * 5 });
+        }
+        const totalShards = shardParts.reduce((s, p) => s + p.amt, 0);
+        meta.aetherShards = (meta.aetherShards || 0) + totalShards;
+        MetaSystem.saveMeta(meta);
+        state.lastShardBreakdown = shardParts;
+        SFX.shardGain();
+        refreshHubUI();
+
+        if (campaign.runActive) {
+          // Offer a Run Relic after Node 1 (or any Elite battle) so the player gets neon relics fast!
+          state.pendingRelicAfterDraft =
+            (campaign.runNode === 0 || state.isEliteBattle) &&
+            (campaign.relics || []).length < MetaSystem.RUN_RELICS.length;
+          openDraftModal(gilGain);
+          return;
+        }
+
+        dom.endOverlay.classList.remove('hidden');
+        dom.endCrest.textContent = state.underpeakDepth > 0 ? `▼ DEPTH -${state.underpeakDepth} CLEARED ▼` : '✦ VICTORY ✦';
+        dom.endTitle.textContent = state.stage.title + ' Cleared!';
+        dom.endDesc.textContent = `Warband gained +35 Renown, +${gilGain} Hacksilver & +${totalShards} ◈ Oathstones!`;
+        if (state.underpeakDepth > 0) {
+          dom.btnNextStage.classList.remove('hidden');
+          dom.btnNextStage.textContent = `▼ Descend to Depth -${state.underpeakDepth + 1} →`;
+        } else {
+          dom.btnNextStage.classList.toggle('hidden', state.stageIndex >= STAGES.length - 1);
+          dom.btnNextStage.textContent = 'Next Battle →';
+        }
+      }
+    } else {
+      SFX.ko();
+      dom.tutorialBanner.classList.add('hidden');
+      dom.endOverlay.classList.remove('hidden');
+      dom.endCrest.textContent = '✖ DEFEAT ✖';
+      dom.endTitle.textContent = 'Squad Fallen';
+
+      let consolationShards = 0;
+      if (!state.isTutorial) {
+        const koShards = (state.stats.kos || 0) * 5;
+        const masteryShards = (state.stats.combos || 0) * 5;
+        consolationShards = Math.min(25, koShards + masteryShards);
+        if (consolationShards > 0) {
+          meta.aetherShards = (meta.aetherShards || 0) + consolationShards;
+          MetaSystem.saveMeta(meta);
+          SFX.shardGain();
+          refreshHubUI();
+        }
+      }
+
+      const consolationNote =
+        consolationShards > 0
+          ? ` Consolation earned: +${consolationShards} ◈ Oathstones (${state.stats.kos || 0} KOs, ${state.stats.combos || 0} Mastery, cap 25◈).`
+          : '';
+      dom.endDesc.textContent =
+        (campaign.runActive
+          ? 'The Still Solstice turns you back to Ashwood Camp. Adjust Jobs & Decks in the Warband Hall and climb again!'
+          : 'Your warband fell in battle. Adjust Jobs & Gear and try again!') + consolationNote;
+      dom.btnNextStage.classList.add('hidden');
+      if (campaign.runActive) {
+        recordRunHistory(false);
+        campaign.runActive = false;
+        MetaSystem.clearActiveRun();
+        refreshHubUI();
+      }
+
+      dom.endStats.innerHTML = `
+        <div><b>${state.stats.rounds}</b>Turns</div>
+        <div><b>${state.stats.dmgDealt}</b>Damage</div>
+        <div><b>${state.stats.kos}</b>KOs</div>
+        <div><b>+${consolationShards}◈</b>Oathstones</div>
+      `;
+      return;
+    }
+
+    dom.endStats.innerHTML = `
+      <div><b>${state.stats.rounds}</b>Turns</div>
+      <div><b>${state.stats.dmgDealt}</b>Damage</div>
+      <div><b>${state.stats.kos}</b>KOs</div>
+      <div><b>+${state.stats.jpEarned}</b>Renown</div>
+    `;
+  }
+
+  function advanceToNextTurn() {
+    if (checkBattleEnd()) return;
+
+    const alive = state.units.filter((u) => !u.ko && !u.crystallized);
+    let ready = alive.filter((u) => u.ct >= 100);
+    let safety = 0;
+    while (ready.length === 0 && safety < 100) {
+      safety++;
+      for (const u of alive) {
+        const spd = Math.max(4, u.buffs.slow > 0 ? Math.floor(u.spd * 0.65) : u.spd);
+        u.ct += spd;
+      }
+      ready = alive.filter((u) => u.ct >= 100);
+    }
+    ready.sort((a, b) => b.ct - a.ct || b.spd - a.spd);
+    const next = ready[0];
+    if (!next) {
+      checkBattleEnd();
+      return;
+    }
+    next.ct = Math.max(0, next.ct - 100);
+
+    // Handle Spirit Familiar lifespan expiration before acting
+    if (next.isFamiliar) {
+      if ((next.lifespan || 0) <= 0) {
+        next.ko = true;
+        next.crystallized = true;
+        addLog(`✦ ${next.name} dissolved back into the alpine wind.`, 'player');
+        renderTurnQueue();
+        return advanceToNextTurn();
+      }
+      next.lifespan--;
+    }
+
+    for (const u of state.units) {
+      if (u.ko && !u.crystallized) {
+        u.koTimer -= 0.25;
+        if (u.koTimer <= 0) {
+          u.crystallized = true;
+          addLog(`${u.name} was claimed by the frost!`, 'system');
+        }
+      }
+    }
+    if (checkBattleEnd()) return;
+
+    for (const bk of Object.keys(next.buffs)) {
+      if (next.buffs[bk] > 0) next.buffs[bk]--;
+    }
+
+    // Reset Block (Knight Steadfast retains 50%; Aegis Capacitor Relic retains 35%)
+    const blockRetain = heroHasPassive(next, 'steadfast') ? 0.5 : hasRelic('guardianAegis') && next.team === 'player' ? 0.35 : 0;
+    next.block = Math.floor(next.block * blockRetain);
+    next.mp = Math.min(next.maxMp, next.mp + 2);
+    if (heroHasPassive(next, 'innerChi') && next.hp < next.maxHp) {
+      const regen = Math.min(6, next.maxHp - next.hp);
+      next.hp += regen;
+      spawnPopup(next, `+${regen} CHI`, '#6eff9b', -12);
+    }
+
+    // Decay Tile Hazards every 4 turns and Persistent Elemental Decals each turn
+    if (state.turnCount > 0 && state.turnCount % 4 === 0) {
+      for (const [hk, hz] of state.hazards.entries()) {
+        hz.turns--;
+        if (hz.turns <= 0) state.hazards.delete(hk);
+      }
+    }
+    if (state.tileDecals && state.tileDecals.size > 0) {
+      for (const [dk, dec] of state.tileDecals.entries()) {
+        dec.turns--;
+        if (dec.turns <= 0) state.tileDecals.delete(dk);
+      }
+    }
+    triggerTileHazardOnUnit(next);
+    if (checkBattleEnd()) return;
+    state.activeUnit = next;
+    state.turnCount++;
+    state.stats.rounds++;
+    state.cardsPlayedTurn = 0;
+    state.burnMode = false;
+    state.hoverTile = { x: next.x, y: next.y };
+    state.moveTiles.clear();
+    state.targetTiles.clear();
+    state.aoeTiles.clear();
+
+    if (next.team === 'player' && !next.isFamiliar) {
+      if (hasRelic('blightFangs') && next.hp > 1) {
+        next.hp = Math.max(1, next.hp - 5);
+        spawnPopup(next, '-5 BLIGHT', '#ff3355', -10);
+      }
+      next.turnsTaken = (next.turnsTaken || 0) + 1;
+      next.tilesMovedTurn = 0;
+      next.momentumReady = false;
+      next.momentumShiftUsed = false;
+      next.synthesisCountTurn = 0;
+      next.burnRefundUsedTurn = false;
+      state.comboChain = 0;
+      if (dom.comboChainBadge) dom.comboChainBadge.classList.add('hidden');
+
+      const banked = next.bankedEnergy || 0;
+      next.bankedEnergy = 0;
+      next.energy = next.maxEnergy + banked + (next.turnsTaken === 1 && hasRelic('aetherBattery') ? 1 : 0);
+      if (banked > 0) {
+        const bt = getTile(next.x, next.y);
+        vfx3d.spawnSpell('relic', [tileToScreen(next.x, next.y, bt ? bt.height : 0)], null, 2);
+        spawnPopup(next, `+${banked} BANKED EN`, '#ff9a3c', -16);
+      }
+      next.turnMoveLeft = Math.min(next.move, 2) + (next.turnsTaken === 1 && hasRelic('windwalkerSpurs') ? 1 : 0);
+      next.freeShiftsLeft = (heroHasPassive(next, 'chronoshift') ? 2 : 1) + (hasRelic('chronoDial') ? 1 : 0);
+      if (campaign.runActive && !state.isTutorial && campaign.mutator === 'ironVanguard') {
+        addUnitBlock(next, 6);
+      }
+      if (next._tutorialStacked) {
+        next._tutorialStacked = false;
+      } else {
+        const turnDraw = 4 + (next.turnsTaken === 1 && hasRelic('skaldHorn') ? 2 : 0);
+        drawCards(next, turnDraw, true);
+      }
+    } else {
+      next.energy = 3;
+      if (next.hand.length === 0) {
+        drawCards(next, getEnemyDrawCount(next), true);
+      }
+    }
+
+    refreshEnemyIntents();
+    updateActiveCard();
+    updateForecastCard();
+    renderTurnQueue();
+
+    dom.turnBanner.textContent = `Turn ${state.turnCount} • ${next.name}`;
+
+    if (next.isFamiliar) {
+      state.mode = 'ai';
+      hideBattleControls();
+      runFamiliarAI(next);
+    } else if (next.team === 'player') {
+      openHandMode();
+      SFX.cursor();
+    } else {
+      state.mode = 'ai';
+      hideBattleControls();
+      runEnemyAI(next);
+    }
+  }
+
+  // ---------- Live Spirit Familiar Summoning & AI ----------
+
+  const FAMILIAR_SPECS = {
+    summonFox: { job: 'emberfox', name: 'Ember Fox', jobTitle: "Solva's Familiar", vfx: 'fire' },
+    summonStag: { job: 'rimestag', name: 'Rime Stag', jobTitle: "Skaldur's Familiar", vfx: 'ice' },
+    summonRaven: { job: 'stormraven', name: 'Storm Raven', jobTitle: "Vindr's Familiar", vfx: 'bolt' },
+    summonBear: { job: 'cairnbear', name: 'Cairn Bear', jobTitle: "Muld's Familiar", vfx: 'bash' },
+  };
+
+  function findOpenTileNear(cx, cy, maxDist = 2) {
+    const candidates = [];
+    for (let y = 0; y < GRID_N; y++) {
+      for (let x = 0; x < GRID_N; x++) {
+        const d = manhattan(x, y, cx, cy);
+        if (d === 0 || d > maxDist) continue;
+        const tile = getTile(x, y);
+        if (!tile || !TERRAIN_INFO[tile.terrain]?.walkable) continue;
+        const prop = getPropAt(x, y);
+        if (prop && prop.solid) continue;
+        if (getUnitAt(x, y, true)) continue;
+        candidates.push({ x, y, d });
+      }
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    return candidates[0] || null;
+  }
+
+  function spawnSpiritFamiliar(caster, cardId, nearX, nearY, rank = 1) {
+    const fSpec = FAMILIAR_SPECS[cardId];
+    if (!fSpec || !state.stage) return null;
+
+    const spot = findOpenTileNear(nearX, nearY, 2) || findOpenTileNear(caster.x, caster.y, 2);
+    if (!spot) return null;
+
+    // Cap active player familiars at 2 (or 3 with Ashwood Spirit Idol)
+    const maxFams = hasRelic('ashwoodIdol') ? 3 : 2;
+    const activeFams = state.units.filter((u) => u.team === 'player' && u.isFamiliar && !u.ko && !u.crystallized);
+    while (activeFams.length >= maxFams) {
+      const oldest = activeFams.shift();
+      oldest.ko = true;
+      oldest.crystallized = true;
+      addLog(`✦ ${oldest.name} returned to Mount Varde to make room.`, 'player');
+    }
+
+    const r = Math.max(1, Math.min(3, Number(rank) || 1));
+    const maxHp = 36 + r * 12;
+    const stat = 18 + r * 5;
+    const idolBoost = hasRelic('ashwoodIdol');
+    const fam = {
+      id: `fam_${cardId}_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`,
+      name: fSpec.name,
+      job: fSpec.job,
+      jobTitle: fSpec.jobTitle,
+      team: 'player',
+      isFamiliar: true,
+      familiarKind: cardId,
+      lifespan: 2 + r,
+      x: spot.x,
+      y: spot.y,
+      drawX: spot.x,
+      drawY: spot.y,
+      facing: caster.facing || 1,
+      hp: maxHp,
+      maxHp,
+      mp: 0,
+      maxMp: 0,
+      block: idolBoost ? 12 : 0,
+      parry: 0,
+      atk: stat,
+      mag: stat,
+      def: 8 + r * 2,
+      spd: cardId === 'summonRaven' ? 14 : 12,
+      move: 4,
+      jump: 3,
+      rangeMin: 1,
+      rangeMax: cardId === 'summonRaven' ? 4 : 1,
+      attackType: cardId === 'summonRaven' ? 'ranged' : 'phys',
+      ct: 70,
+      buffs: { atkUp: idolBoost ? 3 : 0, defUp: 0, slow: 0, atkDown: 0, defDown: 0 },
+      ko: false,
+      koTimer: 0,
+      crystallized: false,
+      intent: null,
+      drawPile: [],
+      hand: [],
+      discardPile: [],
+      energy: 0,
+      maxEnergy: 0,
+      turnMoveLeft: 4,
+      freeShiftsLeft: 0,
+      pose: 'front0',
+      flashTimer: 0,
+      lungeX: 0,
+      lungeY: 0,
+    };
+
+    state.units.push(fam);
+    const tile = getTile(spot.x, spot.y);
+    vfx3d.spawnSpell('summon', [tileToScreen(spot.x, spot.y, tile ? tile.height : 0)], null, r);
+    SFX.relicUnlock();
+    spawnPopup(fam, idolBoost ? 'SUMMONED +12 BLK!' : 'SUMMONED!', '#00f0ff', -14);
+    addLog(`✦ ${caster.name} summoned ${fam.name} (${fam.lifespan} turns)!`, 'player');
+    renderTurnQueue();
+    return fam;
+  }
+
+  function triggerUnitHitReaction(tgt, attacker = null, frames = 7) {
+    if (!tgt) return;
+    tgt.hitFlashFrames = Math.max(tgt.hitFlashFrames || 0, frames);
+    if (attacker && attacker !== tgt) {
+      const aPos = tileToScreen(attacker.x, attacker.y, getTile(attacker.x, attacker.y)?.height || 0);
+      const tPos = tileToScreen(tgt.x, tgt.y, getTile(tgt.x, tgt.y)?.height || 0);
+      const dx = tPos.sx - aPos.sx;
+      const dy = tPos.sy - aPos.sy;
+      const len = Math.hypot(dx, dy) || 1;
+      tgt.recoilX = (dx / len) * 5;
+      tgt.recoilY = (dy / len) * 3;
+    } else {
+      tgt.recoilX = (tgt.facing === 1 || tgt.facing === 2 ? -1 : 1) * 3.5;
+      tgt.recoilY = -1.5;
+    }
+  }
+
+  function applyFamiliarHit(fam, tgt, dmg, vfxType, reactionElem = null, doKnockback = false) {
+    if (!tgt || tgt.ko) return;
+    let remaining = dmg;
+    if (tgt.block > 0) {
+      const blocked = Math.min(tgt.block, remaining);
+      tgt.block -= blocked;
+      remaining -= blocked;
+    }
+    tgt.hp = Math.max(0, tgt.hp - remaining);
+    tgt.flashTimer = 10;
+    triggerUnitHitReaction(tgt, fam, 7);
+    state.stats.dmgDealt += remaining;
+    const tt = getTile(tgt.x, tgt.y);
+    vfx3d.spawnSpell(vfxType, [tileToScreen(tgt.x, tgt.y, tt ? tt.height : 0)], null, 1);
+    spawnPopup(tgt, remaining > 0 ? `-${remaining}` : 'BLOCKED', remaining > 0 ? '#ffe45e' : '#7be0ff', -8);
+    addLog(`✦ ${fam.name} struck ${tgt.name} for ${remaining} DMG!`, 'player');
+    if (reactionElem) applySpellHazards({ vfx: reactionElem }, new Set([tileKey(tgt.x, tgt.y)]), fam);
+    if (doKnockback && tgt.hp > 0) applyKnockback(fam, tgt);
+    checkBossPhaseTwo(tgt);
+    if (tgt.hp <= 0) {
+      tgt.ko = true;
+      tgt.koTimer = 3;
+      tgt.intent = null;
+      if (tgt.team === 'enemy') state.stats.kos++;
+      SFX.ko();
+      spawnPopup(tgt, 'KO!', '#ff5e7a', -16);
+      addLog(`${tgt.name} was defeated by ${fam.name}!`, 'player');
+    }
+  }
+
+  async function runFamiliarAI(fam) {
+    try {
+      await sleep(220);
+      if (!state.stage || fam.ko || fam.crystallized) {
+        return;
+      }
+
+      const enemies = state.units.filter((u) => u.team === 'enemy' && !u.ko && !u.crystallized);
+      if (enemies.length === 0) {
+        return;
+      }
+
+      const reach = computeReachableTiles(fam, fam.move);
+      const moveToward = async (goalX, goalY, desiredDist = 1) => {
+        let bestKey = null;
+        let bestScore = Infinity;
+        for (const [k, path] of reach.entries()) {
+          const end = path[path.length - 1];
+          const d = manhattan(end.x, end.y, goalX, goalY);
+          const score = Math.abs(d - desiredDist) * 10 + d;
+          if (score < bestScore) {
+            bestScore = score;
+            bestKey = k;
+          }
+        }
+        if (bestKey && reach.get(bestKey).length > 1) {
+          await executeMove(fam, reach.get(bestKey));
+        }
+      };
+
+      enemies.sort((a, b) => manhattan(fam.x, fam.y, a.x, a.y) - manhattan(fam.x, fam.y, b.x, b.y));
+      const nearestEnemy = enemies[0];
+
+      if (fam.familiarKind === 'summonStag') {
+        const heroes = state.units.filter((u) => u.team === 'player' && !u.isFamiliar && !u.ko && !u.crystallized);
+        heroes.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+        const ally = heroes[0];
+        if (ally) {
+          await moveToward(ally.x, ally.y, 1);
+          if (fam.ko || fam.crystallized) return;
+          fam.pose = 'attack';
+          SFX.heal();
+          const healAmt = Math.min(10, ally.maxHp - ally.hp);
+          ally.hp += healAmt;
+          addUnitBlock(ally, 12);
+          const at = getTile(ally.x, ally.y);
+          vfx3d.spawnSpell('heal', [tileToScreen(ally.x, ally.y, at ? at.height : 0)], null, 1);
+          spawnPopup(ally, `+${healAmt} HP +12 BLK`, '#7ce8ff', -10);
+          addLog(`✦ ${fam.name} shielded ${ally.name} (+12 Block${healAmt > 0 ? `, +${healAmt} HP` : ''})!`, 'player');
+        }
+        const closeFoe = enemies.find((e) => !e.ko && manhattan(fam.x, fam.y, e.x, e.y) <= 2);
+        if (closeFoe) {
+          closeFoe.buffs.slow = Math.max(closeFoe.buffs.slow || 0, 2);
+          SFX.ice();
+          applyFamiliarHit(fam, closeFoe, Math.max(6, Math.round(fam.mag * 0.55)), 'ice', 'ice', false);
+        }
+      } else if (fam.familiarKind === 'summonRaven') {
+        await moveToward(nearestEnemy.x, nearestEnemy.y, 3);
+        if (fam.ko || fam.crystallized) return;
+        const tgt = enemies.find((e) => !e.ko && manhattan(fam.x, fam.y, e.x, e.y) <= 4);
+        if (tgt) {
+          fam.pose = 'attack';
+          SFX.bolt();
+          const dmg = Math.max(8, Math.round(fam.mag * 0.9 - tgt.def * 0.3));
+          applyFamiliarHit(fam, tgt, dmg, 'bolt', 'bolt', false);
+        }
+      } else if (fam.familiarKind === 'summonBear') {
+        await moveToward(nearestEnemy.x, nearestEnemy.y, 1);
+        if (fam.ko || fam.crystallized) return;
+        const tgt = enemies.find((e) => !e.ko && manhattan(fam.x, fam.y, e.x, e.y) <= 1);
+        if (tgt) {
+          fam.pose = 'attack';
+          SFX.hit();
+          addUnitBlock(fam, 8);
+          const dmg = Math.max(10, Math.round(fam.atk * 1.0 - tgt.def * 0.35));
+          applyFamiliarHit(fam, tgt, dmg, 'bash', null, true);
+        }
+      } else {
+        // Ember Fox (default)
+        await moveToward(nearestEnemy.x, nearestEnemy.y, 1);
+        if (fam.ko || fam.crystallized) return;
+        const tgt = enemies.find((e) => !e.ko && manhattan(fam.x, fam.y, e.x, e.y) <= 1);
+        if (tgt) {
+          fam.pose = 'attack';
+          SFX.fire();
+          const dmg = Math.max(8, Math.round(fam.mag * 0.95 - tgt.def * 0.35));
+          applyFamiliarHit(fam, tgt, dmg, 'fire', 'fire', false);
+        }
+      }
+
+      await sleep(240);
+    } catch (err) {
+      console.error('[CAIRNBOUND runFamiliarAI recovery]', err);
+    } finally {
+      if (fam) fam.pose = 'front0';
+      if (state.stage && state.mode !== 'ended' && !checkBattleEnd()) {
+        advanceToNextTurn();
+      }
+    }
+  }
+
+  // ---------- JP, EXP & Chests ----------
+
+  function awardHeroProgress(unit, expGain, jpGain) {
+    if (!unit.heroRef) return;
+    const finalJp = heroHasPassive(unit, 'gainedJp') ? Math.round(jpGain * 1.5) : jpGain;
+    unit.heroRef.jp += finalJp;
+    unit.heroRef.exp += expGain;
+    state.stats.jpEarned += finalJp;
+    if (unit.heroRef.exp >= 100) {
+      unit.heroRef.exp -= 100;
+      unit.heroRef.level++;
+      unit.maxHp += 8;
+      unit.hp = Math.min(unit.maxHp, unit.hp + 8);
+      unit.atk += 2;
+      unit.mag += 2;
+      unit.def += 1;
+      spawnPopup(unit, `LV ${unit.heroRef.level}!`, '#ffe45e', -14);
+      addLog(`${unit.name} reached Level ${unit.heroRef.level}!`, 'system');
+    }
+  }
+
+  // ---------- Environmental Tile Hazards, Knockback & Boss Phase II ----------
+
+  function finalizeSecondaryDamage(unit, sourceLabel) {
+    if (!unit || unit.ko || unit.crystallized) return;
+    checkBossPhaseTwo(unit);
+    if (unit.hp <= 0) {
+      unit.ko = true;
+      unit.koTimer = 3;
+      unit.intent = null;
+      if (unit.team === 'enemy') state.stats.kos++;
+      SFX.ko();
+      spawnPopup(unit, 'KO!', '#ff5e7a', -16);
+      addLog(`${unit.name} is KO'd by ${sourceLabel}!`, 'system');
+    }
+  }
+
+  function applySpellHazards(spec, aoeSet, caster = null) {
+    if (!spec || !spec.vfx) return;
+    for (const k of aoeSet) {
+      const [x, y] = k.split(',').map(Number);
+      const t = getTile(x, y);
+      if (!t) continue;
+      const existing = state.hazards.get(k);
+      const occupant = getUnitAt(x, y, false);
+
+      // Elemental Combo Reactions (Rewards mastering Tile × Spell synergy!)
+      const hasVolcanic = hasRelic('volcanicCrucible') && caster?.team === 'player';
+      const comboMult = hasVolcanic ? 2 : 1;
+      const splashVolcanic = (cx, cy, primary) => {
+        if (!hasVolcanic) return;
+        state.units.forEach((eu) => {
+          if (eu.team === 'enemy' && !eu.ko && !eu.crystallized && eu !== primary && manhattan(eu.x, eu.y, cx, cy) <= 1) {
+            eu.hp = Math.max(0, eu.hp - 8);
+            eu.flashTimer = 10;
+            triggerUnitHitReaction(eu, caster, 6);
+            const et = getTile(eu.x, eu.y);
+            vfx3d.spawnSpell('relic', [tileToScreen(eu.x, eu.y, et ? et.height : 0)], null, 2);
+            spawnPopup(eu, 'VOLCANIC -8', '#ff5233', -12);
+            finalizeSecondaryDamage(eu, 'Volcanic Crucible');
+          }
+        });
+      };
+
+      if (spec.vfx === 'fire' && existing?.kind === 'frost') {
+        state.hazards.delete(k);
+        vfx3d.spawnSpell('melt', [tileToScreen(x, y, t.height)], null, hasVolcanic ? 3 : 2);
+        if (occupant && (!caster || occupant.team !== caster.team)) {
+          const meltDmg = 16 * comboMult;
+          occupant.hp = Math.max(0, occupant.hp - meltDmg);
+          occupant.buffs.defDown = 2;
+          occupant.flashTimer = 14;
+          triggerUnitHitReaction(occupant, caster, 7);
+          vfx3d.triggerHitStop(4);
+          bumpComboChain(occupant, `💥 THERMAL MELT -${meltDmg}!`, '#ff6b2b');
+          addLog(`💥 THERMAL MELT! Fire shattered Frost on ${occupant.name} (-${meltDmg} HP & DEF-)!`, 'system');
+          finalizeSecondaryDamage(occupant, 'Thermal Melt');
+          splashVolcanic(x, y, occupant);
+        }
+        continue;
+      }
+      if (spec.vfx === 'ice' && existing?.kind === 'fire') {
+        state.hazards.delete(k);
+        vfx3d.spawnSpell('steam', [tileToScreen(x, y, t.height)], null, hasVolcanic ? 3 : 2);
+        if (occupant && (!caster || occupant.team !== caster.team)) {
+          const steamDmg = 12 * comboMult;
+          occupant.hp = Math.max(0, occupant.hp - steamDmg);
+          occupant.flashTimer = 12;
+          triggerUnitHitReaction(occupant, caster, 7);
+          bumpComboChain(occupant, `💨 STEAM BURST -${steamDmg}!`, '#8bf7ff');
+          addLog(`💨 STEAM BURST! Ice vaporized Fire on ${occupant.name} (-${steamDmg} HP)!`, 'system');
+          finalizeSecondaryDamage(occupant, 'Steam Burst');
+          splashVolcanic(x, y, occupant);
+        }
+        continue;
+      }
+      if (spec.vfx === 'bolt' && (existing?.kind === 'frost' || existing?.kind === 'shock' || t.terrain === 'W' || t.terrain === 'C')) {
+        state.hazards.set(k, { kind: 'shock', turns: 2 });
+        vfx3d.spawnSpell('superconduct', [tileToScreen(x, y, t.height)], null, hasVolcanic ? 3 : 2);
+        if (occupant && (!caster || occupant.team !== caster.team)) {
+          const scDmg = (14 + (hasRelic('stormConduit') && caster?.team === 'player' ? 10 : 0)) * comboMult;
+          occupant.hp = Math.max(0, occupant.hp - scDmg);
+          if (occupant.passive !== 'boneguard') occupant.buffs.slow = 2;
+          occupant.flashTimer = 14;
+          triggerUnitHitReaction(occupant, caster, 7);
+          vfx3d.triggerHitStop(4);
+          bumpComboChain(occupant, `⚡ SUPERCONDUCT -${scDmg}!`, '#00f0ff');
+          addLog(`⚡ SUPERCONDUCT! Lightning surged on ${occupant.name} (-${scDmg} HP & SLOW)!`, 'system');
+          finalizeSecondaryDamage(occupant, 'Superconduct');
+          splashVolcanic(x, y, occupant);
+        }
+        continue;
+      }
+
+      if (spec.vfx === 'fire' && t.terrain !== 'W') {
+        state.hazards.set(k, { kind: 'fire', turns: 3 });
+      } else if (spec.vfx === 'ice') {
+        state.hazards.set(k, { kind: 'frost', turns: 3 });
+      } else if (spec.vfx === 'bolt' && (t.terrain === 'W' || t.terrain === 'C')) {
+        state.hazards.set(k, { kind: 'shock', turns: 2 });
+      }
+    }
+  }
+
+  function triggerTileHazardOnUnit(unit) {
+    if (!unit || unit.ko || unit.crystallized) return;
+    const hz = state.hazards.get(tileKey(unit.x, unit.y));
+    if (!hz) return;
+    if (hz.kind === 'fire') {
+      const dmg = 10;
+      const blocked = Math.min(unit.block, dmg);
+      unit.block -= blocked;
+      unit.hp = Math.max(0, unit.hp - (dmg - blocked));
+      unit.flashTimer = 10;
+      SFX.fire();
+      spawnPopup(unit, `🔥 BURN -${dmg}`, '#ff6b2b', -8);
+      addLog(`${unit.name} takes ${dmg} Burning Tile damage!`, 'system');
+    } else if (hz.kind === 'frost') {
+      if (unit.passive !== 'boneguard') {
+        unit.buffs.slow = Math.max(unit.buffs.slow || 0, 2);
+      }
+      if (unit.team === 'player') unit.turnMoveLeft = Math.max(0, (unit.turnMoveLeft || 0) - 1);
+      SFX.ice();
+      spawnPopup(unit, '❄ FROST SLOW!', '#7ce8ff', -8);
+      addLog(`${unit.name} is chilled by Frosted ground!`, 'system');
+    } else if (hz.kind === 'shock') {
+      const dmg = 8;
+      const blocked = Math.min(unit.block, dmg);
+      unit.block -= blocked;
+      unit.hp = Math.max(0, unit.hp - (dmg - blocked));
+      unit.flashTimer = 10;
+      SFX.bolt();
+      spawnPopup(unit, `⚡ SHOCK -${dmg}`, '#ffe45e', -8);
+      addLog(`${unit.name} is jolted by Charged ground (-${dmg} HP)!`, 'system');
+    }
+    if (unit.hp <= 0 && !unit.ko) {
+      unit.ko = true;
+      unit.koTimer = 3;
+      unit.intent = null;
+      if (unit.team === 'enemy') state.stats.kos++;
+      SFX.ko();
+      addLog(`${unit.name} is KO'd by terrain hazard!`, 'system');
+    }
+  }
+
+  function triggerInteractiveProp(prop, instigator) {
+    if (!prop || prop.collected) return false;
+    if (prop.kind !== 'barrel' && prop.kind !== 'icepillar') return false;
+    prop.collected = true;
+    const pTile = getTile(prop.x, prop.y);
+    const pt = tileToScreen(prop.x, prop.y, pTile ? pTile.height : 0);
+    const aoeSet = computeAoeTiles(prop.x, prop.y, 1);
+
+    if (prop.kind === 'barrel') {
+      SFX.fire();
+      vfx3d.spawnSpell('melt', [pt], null, 3);
+      state.shakeTimer = 12;
+      vfx3d.triggerHitStop(4);
+      addLog(`💥 BARREL BOOM! Pitch Barrel exploded at (${prop.x},${prop.y}) for 18 Cross (+) DMG!`, 'system');
+      for (const tk of aoeSet) {
+        const [cx, cy] = tk.split(',').map(Number);
+        const t = getTile(cx, cy);
+        if (t && t.terrain !== 'W') state.hazards.set(tk, { kind: 'fire', turns: 3 });
+        const occ = getUnitAt(cx, cy, false);
+        if (occ && !occ.ko) {
+          occ.hp = Math.max(0, occ.hp - 18);
+          occ.flashTimer = 14;
+          bumpComboChain(occ, '💥 BARREL BOOM -18!', '#ff6b2b');
+          checkBossPhaseTwo(occ);
+          if (occ.hp <= 0) {
+            occ.ko = true;
+            occ.koTimer = 3;
+            occ.intent = null;
+            if (occ.team === 'enemy') state.stats.kos++;
+            SFX.ko();
+            addLog(`${occ.name} was blown apart by a Pitch Barrel!`, 'system');
+          }
+        }
+        const chainProp = getPropAt(cx, cy);
+        if (chainProp && chainProp !== prop && !chainProp.collected && (chainProp.kind === 'barrel' || chainProp.kind === 'icepillar')) {
+          triggerInteractiveProp(chainProp, instigator);
+        }
+      }
+      return true;
+    }
+
+    // Rimeglass Obelisk (icepillar)
+    SFX.ice();
+    vfx3d.spawnSpell('ice', [pt], null, 3);
+    state.shakeTimer = 10;
+    vfx3d.triggerHitStop(3);
+    addLog(`❄ OBELISK SHATTER! Rimeglass Obelisk burst at (${prop.x},${prop.y}) for 14 Cross (+) Frost DMG!`, 'system');
+    for (const tk of aoeSet) {
+      const [cx, cy] = tk.split(',').map(Number);
+      const t = getTile(cx, cy);
+      if (t) state.hazards.set(tk, { kind: 'frost', turns: 3 });
+      const occ = getUnitAt(cx, cy, false);
+      if (occ && !occ.ko) {
+        occ.hp = Math.max(0, occ.hp - 14);
+        if (occ.passive !== 'boneguard') occ.buffs.slow = Math.max(occ.buffs.slow || 0, 2);
+        occ.flashTimer = 12;
+        bumpComboChain(occ, '❄ OBELISK SHATTER -14!', '#7ce8ff');
+        checkBossPhaseTwo(occ);
+        if (occ.hp <= 0) {
+          occ.ko = true;
+          occ.koTimer = 3;
+          occ.intent = null;
+          if (occ.team === 'enemy') state.stats.kos++;
+          SFX.ko();
+          addLog(`${occ.name} was shattered by a Rimeglass Obelisk!`, 'system');
+        }
+      }
+    }
+    return true;
+  }
+
+  function applyDisplacement(attacker, target, dx, dy, pushSteps = 1, label = 'PUSHED!') {
+    if (!target || target.ko || target.crystallized) return;
+    if (dx === 0 && dy === 0) return;
+
+    for (let step = 0; step < pushSteps; step++) {
+      if (target.ko || target.hp <= 0) break;
+      const nx = target.x + dx;
+      const ny = target.y + dy;
+      const curTile = getTile(target.x, target.y);
+      const destTile = getTile(nx, ny);
+      const prop = destTile ? getPropAt(nx, ny) : null;
+      const occupant = destTile ? getUnitAt(nx, ny, false) : null;
+
+      if (prop && !prop.collected && (prop.kind === 'barrel' || prop.kind === 'icepillar')) {
+        triggerInteractiveProp(prop, attacker);
+        break;
+      }
+
+      if (!destTile || !TERRAIN_INFO[destTile.terrain].walkable || (prop && prop.solid) || occupant) {
+        // Wall / Boulder / Unit Slam!
+        const slam = 10 + (hasRelic('magmaGauntlets') && attacker.team === 'player' ? 10 : 0);
+        target.hp = Math.max(0, target.hp - slam);
+        target.flashTimer = 12;
+        state.shakeTimer = 9;
+        SFX.hit();
+        bumpComboChain(target, `SLAM -${slam}!`, '#ff9a3c');
+        addLog(`${target.name} slammed into obstacle for ${slam} collision DMG!`, 'system');
+        if (hasRelic('magmaGauntlets') && attacker.team === 'player') {
+          state.hazards.set(tileKey(target.x, target.y), { kind: 'fire', turns: 3 });
+        }
+        if (occupant && !occupant.ko) {
+          occupant.hp = Math.max(0, occupant.hp - 6);
+          spawnPopup(occupant, 'BUMP -6', '#ff9a3c', -10);
+          finalizeSecondaryDamage(occupant, 'collision impact');
+        }
+        break;
+      } else {
+        const ox = target.x;
+        const oy = target.y;
+        target.x = nx;
+        target.y = ny;
+        // Smooth non-blocking visual displacement slide + dust particles
+        const startT = performance.now();
+        const slideMs = 140;
+        const slideStep = (now) => {
+          const p = Math.min(1, (now - startT) / slideMs);
+          const ease = 1 - (1 - p) * (1 - p);
+          target.drawX = ox + (nx - ox) * ease;
+          target.drawY = oy + (ny - oy) * ease;
+          if (p < 1 && state.stage) requestAnimationFrame(slideStep);
+          else {
+            target.drawX = target.x;
+            target.drawY = target.y;
+          }
+        };
+        requestAnimationFrame(slideStep);
+        const dp = tileToScreen(nx, ny, destTile.height);
+        for (let di = 0; di < 5; di++) {
+          state.particles.push({
+            x: dp.sx + (Math.random() - 0.5) * 14,
+            y: dp.sy + (Math.random() - 0.5) * 6,
+            vx: (Math.random() - 0.5) * 1.4,
+            vy: -0.5 - Math.random() * 0.8,
+            size: 2,
+            life: 14,
+            color: '#d8e4f5',
+          });
+        }
+        const drop = (curTile ? curTile.height : 0) - destTile.height;
+        if (drop >= 2) {
+          const fallDmg = 14 + (hasRelic('magmaGauntlets') && attacker.team === 'player' ? 10 : 0);
+          target.hp = Math.max(0, target.hp - fallDmg);
+          target.flashTimer = 14;
+          state.shakeTimer = 12;
+          vfx3d.triggerHitStop(4);
+          SFX.crit();
+          bumpComboChain(target, `CLIFF FALL -${fallDmg}!`, '#ff2e97');
+          addLog(`${target.name} plunged off a cliff for ${fallDmg} fall DMG!`, 'system');
+        } else {
+          spawnPopup(target, pushSteps > 1 ? 'GALE PUSH!' : label, '#ffe45e', -8);
+        }
+        if (hasRelic('magmaGauntlets') && attacker.team === 'player' && destTile.terrain !== 'W') {
+          state.hazards.set(tileKey(nx, ny), { kind: 'fire', turns: 3 });
+        }
+        triggerTileHazardOnUnit(target);
+      }
+    }
+  }
+
+  function applyKnockback(attacker, target) {
+    if (!target || target.ko || target.crystallized) return;
+    const dx = Math.sign(target.x - attacker.x);
+    const dy = Math.sign(target.y - attacker.y);
+    const pushSteps = hasRelic('valkyrieFeather') && attacker.team === 'player' ? 2 : 1;
+    applyDisplacement(attacker, target, dx, dy, pushSteps, 'PUSHED!');
+  }
+
+  function applyPull(attacker, target) {
+    if (!target || target.ko || target.crystallized) return;
+    if (manhattan(attacker.x, attacker.y, target.x, target.y) <= 1) return;
+    const dx = Math.sign(attacker.x - target.x);
+    const dy = Math.sign(attacker.y - target.y);
+    applyDisplacement(attacker, target, dx, dy, 1, 'PULLED!');
+  }
+
+  function checkBossPhaseTwo(tgt) {
+    if (!tgt || !tgt.boss || tgt.phase2Triggered || tgt.ko || tgt.hp <= 0) return;
+    if (tgt.hp <= tgt.maxHp * 0.5) {
+      tgt.phase2Triggered = true;
+      tgt.block += 22;
+      tgt.buffs.atkUp = 3;
+      tgt.ct = Math.min(95, tgt.ct + 35);
+      drawCards(tgt, 2, false);
+      state.shakeTimer = 14;
+      vfx3d.triggerHitStop(5);
+      const t = getTile(tgt.x, tgt.y);
+      vfx3d.spawnSpell('dark', [tileToScreen(tgt.x, tgt.y, t ? t.height : 0)], null, 3);
+      SFX.relicUnlock();
+      spawnPopup(tgt, '☠ PHASE II ENRAGE!', '#ff2e97', -18);
+      const quote = state.stage && BOSS_PHASE2_QUOTES[state.stage.id];
+      addLog(
+        quote
+          ? `☠ ${tgt.name}: "${quote}" (+22 Block, ATK+, +35 CT)`
+          : `☠ BOSS PHASE II: ${tgt.name} unleashes Warlord Fury (+22 Block, ATK+, +35 CT)!`,
+        'enemy'
+      );
+    }
+  }
+
+  function tryCollectChest(unit) {
+    if (unit.team !== 'player') return;
+    const prop = getPropAt(unit.x, unit.y);
+    if (!prop || prop.kind !== 'chest' || prop.collected) return;
+    prop.collected = true;
+    SFX.victory();
+    const parts = [];
+    if (prop.loot.gear && !campaign.ownedGear.includes(prop.loot.gear)) {
+      campaign.ownedGear.push(prop.loot.gear);
+      parts.push(EQUIPMENT[prop.loot.gear].name);
+    }
+    if (prop.loot.item) {
+      campaign.bag[prop.loot.item] = (campaign.bag[prop.loot.item] || 0) + 1;
+      parts.push(ITEM_CATALOG[prop.loot.item].name);
+    }
+    if (prop.loot.gil) {
+      campaign.gil += prop.loot.gil;
+      parts.push(`${prop.loot.gil} Hacksilver`);
+    }
+    if (prop.loot.jp) {
+      awardHeroProgress(unit, 20, prop.loot.jp);
+      parts.push(`+${prop.loot.jp} Renown`);
+    }
+    spawnPopup(unit, 'TREASURE!', '#ffe45e', -12);
+    addLog(`${unit.name} opened chest: ${parts.join(', ')}!`, 'system');
+  }
+
+  // ---------- Card Hand UI & Player Flow ----------
+
+  function hideBattleControls() {
+    dom.handDock.classList.add('hidden');
+    dom.subMenu.classList.add('hidden');
+    dom.actionBanner.classList.add('hidden');
+    dom.facingPicker.classList.add('hidden');
+  }
+
+  function openHandMode() {
+    const u = state.activeUnit;
+    state.mode = 'hand';
+    state.pendingAction = null;
+    state.moveTiles.clear();
+    state.targetTiles.clear();
+    state.aoeTiles.clear();
+
+    dom.subMenu.classList.add('hidden');
+    dom.actionBanner.classList.add('hidden');
+    dom.facingPicker.classList.add('hidden');
+    dom.handDock.classList.remove('hidden');
+
+    renderHandDock();
+    updateActiveCard();
+    updateForecastCard();
+  }
+
+  function spawnCardParticles(cardEl, symbols, colors, count = 6) {
+    if (!cardEl) return;
+    for (let i = 0; i < count; i++) {
+      const p = document.createElement('span');
+      p.className = 'card-fx-particle';
+      p.textContent = symbols[i % symbols.length];
+      p.style.color = colors[i % colors.length];
+      p.style.left = `${20 + Math.random() * 60}%`;
+      p.style.top = `${15 + Math.random() * 55}%`;
+      p.style.setProperty('--sx', `${Math.round((Math.random() - 0.5) * 44)}px`);
+      p.style.setProperty('--sy', `${Math.round(-18 - Math.random() * 28)}px`);
+      cardEl.appendChild(p);
+      setTimeout(() => p.remove(), 580);
+    }
+  }
+
+  function resolveEffectiveCardCost(unit, card) {
+    if (!card) return 0;
+    if (unit && unit.team === 'player' && (unit.turnsTaken || 0) === 1 && (card.rank || 1) === 1 && hasRelic('frostbiteVow')) {
+      return 0;
+    }
+    return card.cost;
+  }
+
+  function getCardGlyph(card) {
+    if (!card) return '⚔';
+    if (String(card.id || '').startsWith('summon')) return '🐾';
+    if (card.vfx === 'fire') return '🔥';
+    if (card.vfx === 'ice') return '❄';
+    if (card.vfx === 'bolt') return '⚡';
+    if (card.vfx === 'arrow') return '🏹';
+    if (card.category === 'defend' || card.vfx === 'block') return '🛡';
+    if (card.vfx === 'heal' || card.vfx === 'holy' || card.vfx === 'buff' || card.vfx === 'dark') return '✦';
+    return '⚔';
+  }
+
+  function renderHandDock() {
+    const u = state.activeUnit;
+    if (!u || u.team !== 'player') return;
+
+    dom.energyNum.textContent = u.energy;
+    dom.energyMax.textContent = u.maxEnergy;
+    dom.drawCount.textContent = u.drawPile.length;
+    dom.discardCount.textContent = u.discardPile.length;
+    dom.stepLeft.textContent = u.turnMoveLeft;
+    dom.shiftLeft.textContent = u.freeShiftsLeft > 0 ? `${u.freeShiftsLeft} Free` : '1 EN';
+    dom.btnStepMove.disabled = u.turnMoveLeft <= 0;
+
+    const burnSpec = JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
+    dom.btnBurnMode.textContent = state.burnMode ? `Burn: ON (${burnSpec.label})` : 'Burn: OFF';
+    dom.btnBurnMode.title = `Burn next clicked card into: ${burnSpec.label}`;
+    dom.btnBurnMode.classList.toggle('active-burn', state.burnMode);
+
+    const hasBag = Object.values(campaign.bag).some((q) => q > 0);
+    const bagCost = heroHasPassive(u, 'alchemistBag') ? 0 : 1;
+    dom.btnBagUse.disabled = u.energy < bagCost || !hasBag;
+    dom.btnBagUse.textContent = bagCost === 0 ? 'Bag (0)' : 'Bag';
+
+    const canShift = u.freeShiftsLeft > 0 || u.energy >= 1;
+    const mergeCounts = {};
+    u.hand.forEach((inst) => {
+      if ((inst.rank || 1) < 3) {
+        mergeCounts[inst.cardId] = (mergeCounts[inst.cardId] || 0) + 1;
+      }
+    });
+
+    dom.handCards.innerHTML = u.hand
+      .map((inst, idx) => {
+        const card = resolveCard(inst);
+        if (!card) return '';
+        const effCost = resolveEffectiveCardCost(u, card);
+        const disabled = !state.burnMode && u.energy < effCost;
+        let animCls = '';
+        let delayStyle = '';
+        if (inst._justMerged) animCls = 'anim-fuse';
+        else if (inst._justDrawn) {
+          animCls = 'anim-draw';
+          delayStyle = `animation-delay:${inst._drawDelay || 0}ms;`;
+        } else if (inst._justShifted === -1) animCls = 'anim-shift-left';
+        else if (inst._justShifted === 1) animCls = 'anim-shift-right';
+
+        const burnCls = state.burnMode ? 'burn-ready' : '';
+        const mergeCls = card.rank < 3 && (mergeCounts[inst.cardId] || 0) >= 2 ? 'can-merge' : '';
+        return `
+          <div class="spire-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
+            <div>
+              <div class="card-top">
+                <span class="card-name"><span class="card-glyph">${getCardGlyph(card)}</span>${escapeHtml(card.displayName)}</span>
+                <span class="card-cost">${effCost}</span>
+              </div>
+              <div class="card-stars">${card.stars} <span class="card-type">${card.category}${card.aoe >= 2 ? ' • 3×3' : card.aoe === 1 ? ' • +' : ''}</span></div>
+            </div>
+            <div class="card-desc">${state.burnMode ? `BURN → ${escapeHtml(burnSpec.label)}` : escapeHtml(card.desc)}</div>
+            <div class="card-shift-row">
+              <button class="shift-btn" data-shift="-1" data-sidx="${idx}" ${idx === 0 || !canShift ? 'disabled' : ''} title="Slide Left to Merge">◀</button>
+              <button class="shift-btn" data-shift="1" data-sidx="${idx}" ${idx === u.hand.length - 1 || !canShift ? 'disabled' : ''} title="Slide Right to Merge">▶</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    // Spawn cute sparkles on newly merged cards and clear one-shot animation flags
+    u.hand.forEach((inst, idx) => {
+      if (inst._justMerged) {
+        const el = dom.handCards.querySelector(`.spire-card[data-hidx="${idx}"]`);
+        spawnCardParticles(el, ['✦', '★', '✧'], ['#ffe45e', '#ff9ef5', '#ffffff'], 7);
+      }
+      inst._justDrawn = false;
+      inst._justMerged = false;
+      inst._justShifted = 0;
+      inst._drawDelay = 0;
+    });
+
+    dom.handCards.querySelectorAll('.shift-btn').forEach((sb) => {
+      sb.addEventListener('click', (e) => {
+        e.stopPropagation();
+        shiftCardInHand(u, Number(sb.dataset.sidx), Number(sb.dataset.shift));
+      });
+    });
+
+    dom.handCards.querySelectorAll('.spire-card').forEach((cardEl) => {
+      cardEl.addEventListener('click', () => {
+        if (cardEl.dataset.disabled === '1') {
+          SFX.cancel();
+          return;
+        }
+        onCardClicked(Number(cardEl.dataset.hidx));
+      });
+    });
+  }
+
+  async function onCardClicked(handIdx) {
+    if (state.cardAnimLock || state.mode !== 'hand') return;
+    const u = state.activeUnit;
+    if (!u || u.team !== 'player' || u.isFamiliar) return;
+    const inst = u.hand[handIdx];
+    if (!inst) return;
+    const card = resolveCard(inst);
+    if (!card) return;
+
+    if (state.burnMode) {
+      state.cardAnimLock = true;
+      try {
+        const cardEl = dom.handCards.querySelector(`.spire-card[data-hidx="${handIdx}"]`);
+        SFX.burn();
+        if (cardEl) {
+          cardEl.classList.remove('burn-ready');
+          cardEl.classList.add('anim-burn');
+          spawnCardParticles(cardEl, ['✦', '•', '✸'], ['#ff8a3d', '#ffe45e', '#ff5933'], 7);
+        }
+        await sleep(250);
+      } finally {
+        state.cardAnimLock = false;
+      }
+      if (state.mode !== 'hand' || state.activeUnit !== u) return;
+
+      u.hand.splice(handIdx, 1);
+      inst.rank = 1;
+      u.discardPile.push(inst);
+      const burnSpec = JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
+      if (burnSpec.move) u.turnMoveLeft += burnSpec.move;
+      if (burnSpec.block) addUnitBlock(u, burnSpec.block);
+      if (burnSpec.parry) u.parry = Math.min(2, (u.parry || 0) + burnSpec.parry);
+      if (burnSpec.heal) u.hp = Math.min(u.maxHp, u.hp + burnSpec.heal);
+      if (burnSpec.charge) u.arcaneCharge = Math.min(3, (u.arcaneCharge || 0) + burnSpec.charge);
+      if (burnSpec.ct) u.ct = Math.min(95, u.ct + burnSpec.ct);
+      if (burnSpec.draw) drawCards(u, burnSpec.draw, false);
+
+      state.burnMode = false;
+      const t = getTile(u.x, u.y);
+      vfx3d.spawnSpell(burnSpec.charge ? 'buff' : burnSpec.heal ? 'heal' : 'block', [tileToScreen(u.x, u.y, t ? t.height : 0)], null, 1);
+      spawnPopup(u, burnSpec.label, '#ffc078');
+      addLog(`${u.name} burned ${card.displayName} → ${burnSpec.label}.`, 'player');
+
+      // Run Relic: Ember Censer (1st burn/turn refunds +1 Energy)
+      if (hasRelic('emberCenser') && !u.burnRefundUsedTurn) {
+        u.burnRefundUsedTurn = true;
+        u.energy += 1;
+        bumpComboChain(u, 'CENSER +1 EN!', '#ff6b2b');
+      }
+
+      // Hero Innate Passive: Hilda Hearth Ember (Burn → Heal / CT / Rank-Up ally hand card!)
+      if (u.id === 'p_elara') {
+        const tier = getHeroPassiveTier(u);
+        const allies = state.units.filter((al) => al.team === 'player' && !al.ko && !al.crystallized);
+        allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+        const lowest = allies[0] || u;
+        if (tier === 1) {
+          lowest.hp = Math.min(lowest.maxHp, lowest.hp + 10);
+          bumpComboChain(lowest, 'HEARTH EMBER +10 HP', '#ff2e97');
+        } else if (tier === 2) {
+          lowest.hp = Math.min(lowest.maxHp, lowest.hp + 14);
+          lowest.ct = Math.min(100, lowest.ct + 15);
+          bumpComboChain(lowest, 'HEARTH EMBER +14 HP +15 CT', '#ff2e97');
+        } else {
+          allies.forEach((al) => {
+            al.hp = Math.min(al.maxHp, al.hp + 10);
+          });
+          lowest.ct = Math.min(100, lowest.ct + 20);
+          lowest.buffs.slow = 0;
+          lowest.buffs.atkDown = 0;
+          lowest.buffs.defDown = 0;
+          const upgPool = [...lowest.hand, ...lowest.drawPile].filter((c) => (c.rank || 1) < 3);
+          let rankNote = '';
+          if (upgPool.length > 0) {
+            const pick = upgPool[Math.floor(rand() * upgPool.length)];
+            pick.rank = Math.min(3, (pick.rank || 1) + 1);
+            pick._justMerged = true;
+            rankNote = ' +1★ RANK!';
+          }
+          bumpComboChain(lowest, `HEARTH EMBER +20 CT${rankNote}`, '#ff2e97');
+          addLog(`✦ Hilda's Hearth Ember healed all allies & empowered ${lowest.name}${rankNote}!`, 'player');
+        }
+        renderTurnQueue();
+      }
+
+      if (state.isTutorial && state.tutorialStep === 3) advanceTutorialStep(4);
+      mergeAdjacentCards(u, true);
+      updateActiveCard();
+      renderHandDock();
+      return;
+    }
+
+    if (u.energy < resolveEffectiveCardCost(u, card)) {
+      SFX.cancel();
+      return;
+    }
+
+    // Immediate self-cards (aoe 0, target self)
+    if (card.target === 'self' && (card.aoe || 0) === 0) {
+      state.cardAnimLock = true;
+      executeAction(u, { kind: 'card', card, handIdx }, u.x, u.y);
+      return;
+    }
+
+    SFX.confirm();
+    startTargetMode({ kind: 'card', card, handIdx });
+  }
+
+  function startStepMoveMode() {
+    if (state.mode !== 'hand' || state.cardAnimLock) return;
+    const u = state.activeUnit;
+    if (!u || u.turnMoveLeft <= 0) return;
+    state.mode = 'move';
+    state.moveTiles = computeMoveTiles(u, u.turnMoveLeft);
+    state.targetTiles.clear();
+    state.aoeTiles.clear();
+    hideBattleControls();
+    dom.actionBannerText.textContent = `${u.name}: Click a blue tile (${u.turnMoveLeft} step${u.turnMoveLeft > 1 ? 's' : ''} left)`;
+    dom.actionBanner.classList.remove('hidden');
+    SFX.confirm();
+  }
+
+  function startTargetMode(pending) {
+    const u = state.activeUnit;
+    state.mode = 'target';
+    state.pendingAction = pending;
+    const spec = getActionSpec(u, pending);
+    state.moveTiles.clear();
+    state.targetTiles = computeTargetTiles(u, spec);
+    state.aoeTiles = computeAoeTiles(state.hoverTile.x, state.hoverTile.y, spec.aoe || 0);
+    hideBattleControls();
+    dom.actionBannerText.textContent = `${spec.name}: Click a target tile`;
+    dom.actionBanner.classList.remove('hidden');
+    updateForecastCard();
+  }
+
+  function openBagSubMenu() {
+    if (state.mode !== 'hand' || state.cardAnimLock || !state.activeUnit) return;
+    const bagCost = heroHasPassive(state.activeUnit, 'alchemistBag') ? 0 : 1;
+    dom.subMenuTitle.textContent = `INVENTORY BAG (${bagCost} EN)`;
+    dom.subMenuList.innerHTML = '';
+    Object.entries(campaign.bag).forEach(([id, count]) => {
+      const it = ITEM_CATALOG[id];
+      if (!it) return;
+      const btn = document.createElement('button');
+      btn.className = 'cmd-btn skill-btn';
+      btn.disabled = count <= 0 || state.activeUnit.energy < bagCost;
+      btn.innerHTML = `
+        <div class="skill-top"><span>${it.name}</span><span class="skill-cost">x${count}</span></div>
+        <div class="skill-desc">${it.desc}</div>
+      `;
+      btn.addEventListener('click', () => {
+        SFX.confirm();
+        startTargetMode({ kind: 'item', item: it });
+      });
+      dom.subMenuList.appendChild(btn);
+    });
+    dom.subMenu.classList.remove('hidden');
+  }
+
+  function openFacingPicker() {
+    if (state.mode !== 'hand' || state.cardAnimLock) return;
+    state.mode = 'facing';
+    state.moveTiles.clear();
+    state.targetTiles.clear();
+    state.aoeTiles.clear();
+    hideBattleControls();
+    dom.facingPicker.classList.remove('hidden');
+    SFX.confirm();
+  }
+
+  function finishPlayerTurnWithFacing(worldFacing) {
+    if (state.mode !== 'facing') return;
+    const u = state.activeUnit;
+    if (!u) return;
+    u.facing = worldFacing;
+
+    // Hero Innate Passive: Vance Vanguard's Oath (End turn adjacent to ally → Block burst!)
+    if (u.id === 'p_vance') {
+      const tier = getHeroPassiveTier(u);
+      const range = hasRelic('oathBanner') ? 2 : 1;
+      const adjAllies = state.units.filter(
+        (al) => al !== u && al.team === 'player' && !al.ko && !al.crystallized && manhattan(u.x, u.y, al.x, al.y) <= range
+      );
+      if (adjAllies.length > 0) {
+        const blk = (tier === 1 ? 6 : tier === 2 ? 10 : 14) + (hasRelic('oathBanner') ? 4 : 0);
+        addUnitBlock(u, blk);
+        adjAllies.forEach((al) => {
+          addUnitBlock(al, blk);
+          spawnPopup(al, `OATH +${blk} BLK`, '#00f0ff', -10);
+        });
+        bumpComboChain(u, `SHIELD BROTHER +${blk} BLK!`, '#00f0ff');
+        addLog(`✦ Gunnar's Shield Brother shielded ${adjAllies.length + 1} heroes (+${blk} Block)!`, 'player');
+      }
+    }
+
+    // Run Relic: Hearthstone Core (Bank up to 2 unused Energy for next turn)
+    if (hasRelic('hearthstoneCore') && u.energy > 0) {
+      u.bankedEnergy = Math.min(2, u.energy);
+      const ht = getTile(u.x, u.y);
+      vfx3d.spawnSpell('relic', [tileToScreen(u.x, u.y, ht ? ht.height : 0)], null, 1);
+      spawnPopup(u, `BANK +${u.bankedEnergy} EN`, '#ff9a3c', -12);
+    }
+
+    discardHand(u);
+    if (state.cardsPlayedTurn === 0 || u.energy > 0) {
+      u.ct = Math.min(80, u.ct + 15);
+    }
+    hideBattleControls();
+    SFX.confirm();
+    if (state.isTutorial && state.tutorialStep === 4) advanceTutorialStep(5);
+    advanceToNextTurn();
+  }
+
+  // ---------- Movement & Action Execution ----------
+
+  async function executeMove(unit, path) {
+    state.mode = 'animating';
+    hideBattleControls();
+    state.moveTiles.clear();
+
+    try {
+      for (let i = 1; i < path.length; i++) {
+        const prev = path[i - 1];
+        const next = path[i];
+        const dx = next.x - prev.x;
+        const dy = next.y - prev.y;
+        if (dx === 1) unit.facing = 1;
+        else if (dx === -1) unit.facing = 3;
+        else if (dy === 1) unit.facing = 2;
+        else if (dy === -1) unit.facing = 0;
+
+        SFX.step();
+        const hPrev = getTile(prev.x, prev.y)?.height || 0;
+        const hNext = getTile(next.x, next.y)?.height || 0;
+        const hopPeak = 9 + Math.abs(hNext - hPrev) * 4;
+        const steps = 6;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          unit.drawX = prev.x + dx * t;
+          unit.drawY = prev.y + dy * t;
+          unit.jumpZ = Math.sin(t * Math.PI) * hopPeak;
+          await sleep(16);
+        }
+        unit.jumpZ = 0;
+        unit.x = next.x;
+        unit.y = next.y;
+        unit.drawX = next.x;
+        unit.drawY = next.y;
+
+        // Emit 2-3 tiny snow/dust landing puff particles on step completion
+        const landTile = getTile(next.x, next.y);
+        const landPt = tileToScreen(next.x, next.y, hNext);
+        const puffColor =
+          landTile && (landTile.terrain === 'N' || landTile.terrain === 'I' || landTile.terrain === 'C')
+            ? '#e8f6ff'
+            : landTile && landTile.terrain === 'G'
+            ? '#c8dca8'
+            : '#c4cfde';
+        for (let pi = 0; pi < 3; pi++) {
+          state.particles.push({
+            x: landPt.sx + (pi - 1) * 4 + (Math.random() - 0.5) * 2,
+            y: landPt.sy + 1 + (Math.random() - 0.5) * 2,
+            vx: (pi - 1) * 0.45 + (Math.random() - 0.5) * 0.3,
+            vy: -0.35 - Math.random() * 0.35,
+            size: 2,
+            life: 11 + Math.floor(Math.random() * 4),
+            color: puffColor,
+          });
+        }
+      }
+
+      if (unit.team === 'player') {
+        const stepsMoved = Math.max(0, path.length - 1);
+        unit.turnMoveLeft = Math.max(0, unit.turnMoveLeft - stepsMoved);
+        unit.tilesMovedTurn = (unit.tilesMovedTurn || 0) + stepsMoved;
+
+        // Hero Innate Passive: Lyra Momentum (Move 2+ tiles → Empower next card + Free Shift!)
+        const momThresh = hasRelic('windwalkerSpurs') ? 1 : 2;
+        if (unit.id === 'p_lyra' && unit.tilesMovedTurn >= momThresh && !unit.momentumReady) {
+          const tier = getHeroPassiveTier(unit);
+          unit.momentumReady = true;
+          let label = `HIGHLAND STRIDE +${tier === 1 ? 20 : tier === 2 ? 30 : 40}%!`;
+          if (tier >= 2 && !unit.momentumShiftUsed) {
+            unit.momentumShiftUsed = true;
+            unit.freeShiftsLeft = (unit.freeShiftsLeft || 0) + 1;
+            label += ' +SHIFT';
+          }
+          bumpComboChain(unit, label, '#39ff14');
+          addLog(`✦ Signe armed ${label}`, 'player');
+        }
+
+        if (state.isTutorial && state.tutorialStep === 0 && path.length > 1) {
+          advanceTutorialStep(1);
+        }
+      }
+      tryCollectChest(unit);
+      triggerTileHazardOnUnit(unit);
+      state.hoverTile = { x: unit.x, y: unit.y };
+      refreshEnemyIntents();
+      updateActiveCard();
+    } catch (err) {
+      console.error('[CAIRNBOUND executeMove recovery]', err);
+    } finally {
+      if (unit) {
+        unit.jumpZ = 0;
+        unit.drawX = unit.x;
+        unit.drawY = unit.y;
+      }
+    }
+  }
+
+  const ANCIENT_INCANTATIONS = {
+    fire: [
+      'Cinder wake beneath the snow—devour the winter’s iron!',
+      'Hearth and kiln, answer the wind—burn the mountain bare!',
+      'Red coal from the sleeping peak—turn frost to ash!',
+    ],
+    ice: [
+      'Glacier groan and blue ridge crack—seal their breath in rime!',
+      'Old winter, bite the bone—let no footstep thaw!',
+      'Blue ice pressed a thousand years—shatter on their shields!',
+    ],
+    bolt: [
+      'High ridge iron, call the cloud—split the sky in two!',
+      'Thunder over frozen stone—strike before the echo falls!',
+      'Crack the gale and ride the peak—bring the storm to ground!',
+    ],
+    heal: [
+      'Warmth of birch and living coal—hold back the white cold!',
+      'Steady pulse beneath the gale—rise again to meet the dawn!',
+    ],
+    holy: [
+      'Unbroken sun above the crown—break the still solstice!',
+      'Noon fire over glacier glass—let every shadow yield!',
+    ],
+    dark: [
+      'Weight of stone and mountain root—drag their knees to slate!',
+      'Hear the ridge groan overhead—bear the whole peak’s fall!',
+    ],
+    buff: [
+      'Oath cut deep in mountain stone—stand unbroken in the wind!',
+      'Tighten strap and steady breath—the high pass yields to iron!',
+    ],
+    summon: [
+      'Old spirits of the high crag—walk beside our cairn!',
+      'Hearth, frost, gale, and root—answer the horn’s call!',
+    ],
+    slash: [
+      'Cold steel honed on glacier slate—cleave the shieldwall clean!',
+      'No step back upon the span—let the iron speak!',
+    ],
+    arrow: [
+      'Read the gale and draw to cheek—no crag is out of reach!',
+      'Feather true above the gorge—pin them to the snow!',
+    ],
+    bash: [
+      'Shoulder set and rim of iron—send them over the ledge!',
+      'Heavy oak and mountain weight—break their line apart!',
+    ],
+  };
+
+  function getIncantationForSpec(spec) {
+    const key = String(spec?.id || '').startsWith('summon')
+      ? 'summon'
+      : spec?.vfx && ANCIENT_INCANTATIONS[spec.vfx]
+      ? spec.vfx
+      : 'slash';
+    const pool = ANCIENT_INCANTATIONS[key] || ANCIENT_INCANTATIONS.slash;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  let castCalloutTimer = null;
+  function showCastCallout(text, tier = 1, incantation = null) {
+    if (!dom.castCallout || !text) return;
+    if (castCalloutTimer) clearTimeout(castCalloutTimer);
+    const t = Math.max(1, Math.min(3, Number(tier) || 1));
+    if (incantation) {
+      dom.castCallout.innerHTML = `<div class="incantation-line">“${escapeHtml(incantation)}”</div><div class="cast-title">${escapeHtml(text)}</div>`;
+      dom.castCallout.classList.add('has-incantation');
+    } else {
+      dom.castCallout.textContent = text;
+      dom.castCallout.classList.remove('has-incantation');
+    }
+    dom.castCallout.dataset.tier = String(t);
+    dom.castCallout.classList.remove('hidden', 'tier-1', 'tier-2', 'tier-3');
+    dom.castCallout.classList.add(`tier-${t}`);
+    // Restart animation cleanly
+    void dom.castCallout.offsetWidth;
+    castCalloutTimer = setTimeout(
+      () => {
+        dom.castCallout.classList.add('hidden');
+        castCalloutTimer = null;
+      },
+      incantation ? 1650 : t >= 3 ? 1100 : 900
+    );
+  }
+
+  async function executeAction(unit, pending, tx, ty) {
+    state.mode = 'animating';
+    hideBattleControls();
+    state.targetTiles.clear();
+    state.aoeTiles.clear();
+
+    try {
+    const spec = getActionSpec(unit, pending);
+    let incantationShownThisCast = false;
+    if (spec && (spec.displayName || spec.name)) {
+      const tier = spec.vfxTier || spec.rank || 1;
+      const label = (spec.displayName || spec.name).toUpperCase();
+      const banner = tier >= 3 ? `★★★ ${label} ★★★` : tier === 2 ? `★★ ${label} ★★` : `✦ ${label} ✦`;
+      let incantation = null;
+      if (unit.team === 'player' && (spec.rank || 1) >= 3) {
+        incantation = getIncantationForSpec(spec);
+        incantationShownThisCast = true;
+        addLog(`✦ ${unit.name}: "${incantation}"`, 'player');
+      }
+      showCastCallout(banner, tier, incantation);
+    }
+    if (pending.kind === 'card') {
+      const effCost = resolveEffectiveCardCost(unit, spec);
+      unit.energy = Math.max(0, unit.energy - effCost);
+      const [played] = unit.hand.splice(pending.handIdx, 1);
+      if (played) {
+        played.rank = 1;
+        unit.discardPile.push(played);
+      }
+      state.cardsPlayedTurn++;
+      if (unit.team === 'player') recordCardQuadrants(unit);
+      // Run Relic: Rimeglass Hourglass (Casting ★★★ Rank III card grants +35 CT)
+      if (unit.team === 'player' && (spec.rank || 1) >= 3 && hasRelic('rimeglassHourglass')) {
+        unit.ct = Math.min(100, unit.ct + 35);
+        const rt = getTile(unit.x, unit.y);
+        vfx3d.spawnSpell('relic', [tileToScreen(unit.x, unit.y, rt ? rt.height : 0)], null, 3);
+        bumpComboChain(unit, 'HOURGLASS +35 CT!', '#00f0ff');
+        addLog(`⌛ Rimeglass Hourglass surged ${unit.name} +35 CT!`, 'player');
+      }
+      // Playing a middle card closes the gap and may auto-merge neighbors!
+      mergeAdjacentCards(unit, true);
+
+      // Enemy passive: Pack Fury (+4 Block on Strike/Blade cards)
+      if (unit.passive === 'brigandBrawn' && (spec.id === 'strike' || spec.id === 'bladeSlash')) {
+        addUnitBlock(unit, 4);
+      }
+
+      // Self CT boost on offensive cards (e.g., Cairn Caller's Storm Raven)
+      if (spec.selfCtBoost) {
+        unit.ct = Math.min(100, unit.ct + spec.selfCtBoost);
+        spawnPopup(unit, `+${spec.selfCtBoost} CT`, '#ffe45e', -16);
+      }
+
+      // Cairn Caller Renown Passive: Cairn Pact (+8 Block & +10 CT on Invocation cards)
+      if (
+        heroHasPassive(unit, 'totemBond') &&
+        (spec.id === 'summonFox' || spec.id === 'summonStag' || spec.id === 'summonRaven' || spec.id === 'summonBear')
+      ) {
+        addUnitBlock(unit, 8);
+        unit.ct = Math.min(100, unit.ct + 10);
+        bumpComboChain(unit, 'CAIRN PACT! +8 BLK +10 CT', '#00f0ff');
+        addLog(`✦ ${unit.name}'s Cairn Pact granted +8 Block & +10 CT!`, 'player');
+      }
+
+      // Live Spirit Familiar Summoning when a player casts an Invocation card
+      if (unit.team === 'player' && FAMILIAR_SPECS[spec.id]) {
+        spawnSpiritFamiliar(unit, spec.id, tx, ty, spec.rank || 1);
+      }
+    } else if (pending.kind === 'item') {
+      const bagCost = heroHasPassive(unit, 'alchemistBag') ? 0 : 1;
+      unit.energy = Math.max(0, unit.energy - bagCost);
+      campaign.bag[pending.item.id] = Math.max(0, (campaign.bag[pending.item.id] || 0) - 1);
+      state.cardsPlayedTurn++;
+    } else if (pending.kind === 'skill') {
+      unit.mp = Math.max(0, unit.mp - spec.mp);
+    }
+
+    if (tx !== unit.x || ty !== unit.y) {
+      const dx = tx - unit.x;
+      const dy = ty - unit.y;
+      if (Math.abs(dx) >= Math.abs(dy)) unit.facing = dx > 0 ? 1 : 3;
+      else unit.facing = dy > 0 ? 2 : 0;
+    }
+
+    unit.pose = 'attack';
+    if (spec.vfx === 'fire') SFX.fire();
+    else if (spec.vfx === 'bolt') SFX.bolt();
+    else if (spec.vfx === 'ice') SFX.ice();
+    else if (spec.vfx === 'heal' || spec.vfx === 'holy') SFX.heal();
+    else if (spec.vfx === 'buff' || spec.vfx === 'block') SFX.buff();
+    else if (spec.vfx === 'arrow') SFX.bow();
+    else SFX.sword();
+
+    const targetCenter = tileToScreen(tx, ty, getTile(tx, ty)?.height || 0);
+    const unitScreen = tileToScreen(unit.x, unit.y, getTile(unit.x, unit.y)?.height || 0);
+    const castTier = spec.vfxTier || spec.rank || 1;
+    const fxMeta =
+      spec.vfx === 'fire'
+        ? { elem: 'fire', color: '#ff7b33', decal: 'fire' }
+        : spec.vfx === 'ice'
+        ? { elem: 'ice', color: '#7ce8ff', decal: 'ice' }
+        : spec.vfx === 'bolt'
+        ? { elem: 'lightning', color: '#ffe45e', decal: 'lightning' }
+        : spec.vfx === 'holy' || spec.vfx === 'heal'
+        ? { elem: 'holy', color: '#ffe88a', decal: 'holy' }
+        : spec.vfx === 'dark'
+        ? { elem: 'gravity', color: '#c77dff', decal: null }
+        : { elem: 'wind', color: '#00f0ff', decal: null };
+    const isMagicOrSummon =
+      spec.type === 'mag' ||
+      spec.type === 'heal' ||
+      spec.type === 'revive' ||
+      String(spec.id || '').startsWith('summon');
+
+    // Beat 1 (Anticipation): Cine-zoom, stage vignette dim & isometric ground Nordic rune sigil
+    if (castTier >= 2) {
+      state.cineZoom = Math.max(state.cineZoom || 1, castTier >= 3 ? 1.08 : 1.05);
+      if (vfx3d.setStageDim) vfx3d.setStageDim(castTier >= 3 ? 0.34 : 0.2);
+      if (vfx3d.spawnGroundSigil) vfx3d.spawnGroundSigil(targetCenter.sx, targetCenter.sy, fxMeta.elem, castTier, 560);
+      if (SFX.playRuneSwell) SFX.playRuneSwell(fxMeta.elem, castTier);
+    } else if (isMagicOrSummon && vfx3d.spawnGroundSigil) {
+      vfx3d.spawnGroundSigil(targetCenter.sx, targetCenter.sy, fxMeta.elem, 1, 420);
+      if (SFX.playRuneSwell) SFX.playRuneSwell(fxMeta.elem, 1);
+    }
+
+    if (spec.id === 'jumpStrike') {
+      for (let i = 0; i < 6; i++) {
+        unit.lungeY -= 7;
+        await sleep(20);
+      }
+      unit.drawX = tx;
+      unit.drawY = ty;
+      for (let i = 0; i < 6; i++) {
+        unit.lungeY += 7;
+        await sleep(18);
+      }
+      unit.drawX = unit.x;
+      unit.drawY = unit.y;
+      unit.lungeY = 0;
+    } else if (isMagicOrSummon) {
+      // Cast anticipation lift + spinning Nordic rune ring under caster's boots
+      unit.castLift = 5;
+      unit.castRingTimer = 24;
+      unit.castRingColor =
+        spec.vfx === 'fire'
+          ? '#ff9848'
+          : spec.vfx === 'ice'
+          ? '#7ce8ff'
+          : spec.vfx === 'bolt'
+          ? '#ffe45e'
+          : spec.vfx === 'heal' || spec.vfx === 'holy'
+          ? '#7dffb3'
+          : spec.vfx === 'dark'
+          ? '#c77dff'
+          : '#00f0ff';
+      await sleep(140);
+    } else {
+      // Snappy wind-up -> forward lunge (decays smoothly in renderFrame)
+      const dirX = Math.sign(targetCenter.sx - unitScreen.sx) || (unit.facing === 1 ? 1 : -1);
+      const dirY = Math.sign(targetCenter.sy - unitScreen.sy);
+      unit.lungeX = -dirX * 2.5;
+      unit.lungeY = -dirY * 1.5;
+      await sleep(50);
+      unit.lungeX = dirX * 7;
+      unit.lungeY = dirY * 4.5;
+      const shots = spec.shots || 1;
+      if (spec.vfx === 'arrow') {
+        for (let s = 0; s < shots; s++) {
+          spawnProjectile(unitScreen.sx, unitScreen.sy - 14 - s * 2, targetCenter.sx + (s - (shots - 1) / 2) * 4, targetCenter.sy - 10, spec.vfxTier >= 3 ? '#ff9ef5' : '#ffe082');
+          if (s < shots - 1) {
+            SFX.bow();
+            await sleep(75);
+          }
+        }
+        await sleep(150);
+      } else {
+        await sleep(105);
+      }
+    }
+
+    // Trigger Tiered 3D-Projected Spell VFX + Classic Pixel Particles!
+    const aoeSet = computeAoeTiles(tx, ty, spec.aoe || 0);
+    const screenPts = [...aoeSet].map((k) => {
+      const [ax, ay] = k.split(',').map(Number);
+      return tileToScreen(ax, ay, getTile(ax, ay)?.height || 0);
+    });
+    vfx3d.spawnSpell(spec.vfx || 'slash', screenPts, unitScreen, castTier);
+    spawnVfx(spec.vfx, tx, ty, spec.aoe || 0);
+    applySpellHazards(spec, aoeSet, unit);
+
+    // Beat 2 (Impact): Refracting shockwave, floor-bouncing debris & Tier III chromatic split
+    if (isMagicOrSummon || castTier >= 2 || (spec.aoe || 0) >= 1) {
+      if (vfx3d.triggerShockwave) {
+        vfx3d.triggerShockwave(
+          targetCenter.sx,
+          targetCenter.sy,
+          fxMeta.color,
+          castTier >= 3 ? 1.25 : 0.85,
+          castTier >= 3 ? 115 : 72
+        );
+      }
+      if (vfx3d.spawnBouncingDebris) {
+        vfx3d.spawnBouncingDebris(targetCenter.sx, targetCenter.sy, fxMeta.elem, castTier >= 3 ? 20 : 12);
+      }
+      if (castTier >= 3 && vfx3d.triggerChromaticSplit) {
+        vfx3d.triggerChromaticSplit(0.95, 240);
+      }
+      if (SFX.playShockwaveImpact) SFX.playShockwaveImpact(fxMeta.elem, castTier, false);
+    }
+
+    // Beat 3 (Aftermath): Persistent Elemental Tile Decals on affected spell tiles
+    if (fxMeta.decal && state.tileDecals) {
+      let dIdx = 0;
+      for (const dk of aoeSet) {
+        state.tileDecals.set(dk, {
+          element: fxMeta.decal,
+          turns: 4,
+          seed: (state.tick + tx * 13 + ty * 7 + dIdx * 19) & 63,
+        });
+        dIdx++;
+      }
+    }
+
+    // Handle utility / self-card bonuses
+    if (spec.moveBoost) {
+      unit.turnMoveLeft += spec.moveBoost;
+      spawnPopup(unit, `+${spec.moveBoost} MOV`, '#7be0ff');
+    }
+    if (spec.energyGain) {
+      unit.energy += spec.energyGain;
+      spawnPopup(unit, `+${spec.energyGain} EN`, '#ffe45e', -10);
+    }
+    if (spec.draw) {
+      drawCards(unit, spec.draw);
+      addLog(`${unit.name} plays ${spec.name} and draws ${spec.draw}.`, unit.team);
+    }
+
+    let anyHit = false;
+    let totalJp = 0;
+    let totalExp = 0;
+
+    for (const key of aoeSet) {
+      const [ux, uy] = key.split(',').map(Number);
+      if (spec.target === 'enemy') {
+        const hitProp = getPropAt(ux, uy);
+        if (hitProp && !hitProp.collected && (hitProp.kind === 'barrel' || hitProp.kind === 'icepillar')) {
+          if (triggerInteractiveProp(hitProp, unit)) anyHit = true;
+        }
+      }
+      const tgt = getUnitAt(ux, uy, spec.type === 'revive' || !!spec.reviveHp);
+      if (!tgt) continue;
+
+      if (spec.type === 'revive' || (spec.reviveHp && tgt.ko && tgt.team === unit.team)) {
+        if (!tgt.ko) continue;
+        tgt.ko = false;
+        tgt.koTimer = 0;
+        const revAmt = spec.reviveHp || spec.healAmount;
+        tgt.hp = Math.min(tgt.maxHp, revAmt);
+        if (spec.block) tgt.block += spec.block;
+        anyHit = true;
+        totalJp += 18;
+        totalExp += 25;
+        spawnPopup(tgt, `REVIVE +${revAmt}`, '#72ff9f');
+        addLog(`${unit.name} revives ${tgt.name}!`, unit.team);
+        continue;
+      }
+
+      if (tgt.ko) continue;
+
+      if (spec.type === 'remedy') {
+        tgt.buffs.slow = 0;
+        tgt.buffs.atkDown = 0;
+        tgt.buffs.defDown = 0;
+        tgt.hp = Math.min(tgt.maxHp, tgt.hp + spec.healAmount);
+        anyHit = true;
+        totalJp += 12;
+        totalExp += 15;
+        spawnPopup(tgt, `CURED +${spec.healAmount}`, '#7dffb3');
+        addLog(`${unit.name} uses Remedy on ${tgt.name}.`, unit.team);
+        continue;
+      }
+
+      if (spec.type === 'itemEnergy') {
+        if (tgt === unit) unit.energy += spec.energyAmount;
+        else tgt.ct = Math.min(95, tgt.ct + 25);
+        anyHit = true;
+        totalJp += 10;
+        spawnPopup(tgt, tgt === unit ? `+${spec.energyAmount} EN` : '+25 CT', '#ffe45e');
+        addLog(`${unit.name} energizes ${tgt.name}!`, unit.team);
+        continue;
+      }
+
+      if (spec.type === 'itemHeal' || spec.type === 'heal') {
+        if (tgt.team !== unit.team) continue;
+        const res = previewActionOnUnit(unit, tgt, spec);
+        tgt.hp = Math.min(tgt.maxHp, tgt.hp + res.amount);
+        if (spec.block) addUnitBlock(tgt, spec.block);
+        if (spec.type === 'heal' && heroHasPassive(unit, 'benediction')) addUnitBlock(tgt, 8);
+        if (spec.cureStatus) {
+          tgt.buffs.slow = 0;
+          tgt.buffs.atkDown = 0;
+          tgt.buffs.defDown = 0;
+        }
+        anyHit = true;
+        totalJp += 14;
+        totalExp += 18;
+        spawnPopup(tgt, `+${res.amount}`, '#6eff9b');
+        addLog(`${unit.name}'s ${spec.name} heals ${tgt.name} for ${res.amount} HP.`, unit.team);
+        continue;
+      }
+
+      if (spec.type === 'block') {
+        if (tgt.team !== unit.team) continue;
+        addUnitBlock(tgt, spec.block || 12);
+        if (spec.buff) tgt.buffs[spec.buff] = 3;
+        anyHit = true;
+        totalJp += 10;
+        totalExp += 12;
+        if (!JOBS[tgt.job]?.downfall?.parryOnly) {
+          spawnPopup(tgt, `+${spec.block} BLK`, '#7be0ff');
+        }
+        addLog(`${unit.name} grants ${spec.block} Block to ${tgt.name}.`, unit.team);
+        continue;
+      }
+
+      if (spec.type === 'buff' || spec.type === 'utility') {
+        if (tgt.team !== unit.team && spec.target !== 'self') continue;
+        if (spec.buff) tgt.buffs[spec.buff] = 3;
+        if (spec.block) addUnitBlock(tgt, spec.block);
+        if (spec.ctBoost) {
+          tgt.ct = Math.min(100, tgt.ct + spec.ctBoost);
+          spawnPopup(tgt, `+${spec.ctBoost} CT`, '#ffe45e', -8);
+        } else if (spec.block) {
+          spawnPopup(tgt, `+${spec.block} BLK`, '#7be0ff');
+        } else if (spec.buff) {
+          spawnPopup(tgt, 'ATK UP!', '#ffd966');
+        }
+        anyHit = true;
+        totalJp += 12;
+        totalExp += 14;
+        addLog(`${unit.name} uses ${spec.name} on ${tgt.name}.`, unit.team);
+        continue;
+      }
+
+      // Offensive Attack / Spell (Parry negates single-target hits; AoE bypasses Parry!)
+      if ((tgt.parry || 0) > 0 && (spec.aoe || 0) === 0 && tgt !== unit) {
+        tgt.parry--;
+        anyHit = true;
+        SFX.buff();
+        const tTile = getTile(tgt.x, tgt.y);
+        vfx3d.spawnSpell('block', [tileToScreen(tgt.x, tgt.y, tTile ? tTile.height : 0)], null, 2);
+        spawnPopup(tgt, 'PARRY!', '#a8f0ff');
+        addLog(`${tgt.name} parried ${unit.name}'s ${spec.name}!`, tgt.team);
+        if (heroHasPassive(tgt, 'shadowRiposte') && manhattan(unit.x, unit.y, tgt.x, tgt.y) <= 1 && !unit.ko) {
+          const ripDmg = Math.max(6, Math.round(tgt.atk * 0.9));
+          unit.hp = Math.max(0, unit.hp - ripDmg);
+          unit.flashTimer = 12;
+          SFX.sword();
+          spawnPopup(unit, `RIPOSTE -${ripDmg}`, '#ffe45e', -10);
+          addLog(`${tgt.name}'s Shadow Riposte counters ${unit.name} for ${ripDmg}!`, tgt.team);
+          if (unit.hp <= 0) {
+            unit.ko = true;
+            unit.koTimer = 3;
+            unit.intent = null;
+            SFX.ko();
+            addLog(`${unit.name} is KO'd by Shadow Riposte!`, 'system');
+          }
+        }
+        continue;
+      }
+
+      const res = previewActionOnUnit(unit, tgt, spec);
+      const roll = Math.random() * 100;
+      if (roll <= res.hit) {
+        anyHit = true;
+        if (state.isTutorial && unit.team === 'player' && tgt.team === 'enemy' && state.tutorialStep === 2) {
+          advanceTutorialStep(3);
+        }
+        const variance = 0.94 + Math.random() * 0.12;
+        const critChance = res.tags.some((t) => t.startsWith('BACKSTAB'))
+          ? 0.25
+          : spec.type === 'mag'
+          ? (spec.rank || 1) >= 2
+            ? 0.24
+            : 0.14
+          : 0.08;
+        const isCrit = Math.random() < critChance;
+        if (isCrit) {
+          state.cineZoom = Math.max(state.cineZoom || 1, 1.05);
+          if (vfx3d.triggerChromaticSplit) {
+            vfx3d.triggerChromaticSplit(castTier >= 3 ? 0.95 : 0.6, 240);
+          }
+          if (vfx3d.triggerShockwave) {
+            vfx3d.triggerShockwave(targetCenter.sx, targetCenter.sy, fxMeta.color, 0.9, 80);
+          }
+          if (SFX.playShockwaveImpact) SFX.playShockwaveImpact(fxMeta.elem, castTier, true);
+        }
+        if (isCrit && !incantationShownThisCast) {
+          const inc = getIncantationForSpec(spec);
+          const lbl = (spec.displayName || spec.name || 'STRIKE').toUpperCase();
+          incantationShownThisCast = true;
+          showCastCallout(`✦ CRITICAL ${lbl} ✦`, Math.max(2, spec.vfxTier || spec.rank || 1), inc);
+          addLog(`✦ ${unit.name}: "${inc}"`, unit.team);
+        }
+        let rawDmg = Math.max(1, Math.round(res.amount * variance * (isCrit ? 1.35 : 1)));
+
+        // Hero Innate Passive: Vance Tier III Intercept Counter (Protects adjacent ally!)
+        if (tgt.team === 'player' && tgt.id !== 'p_vance' && unit.team === 'enemy' && (spec.aoe || 0) === 0) {
+          const vance = state.units.find((v) => v.id === 'p_vance' && !v.ko && !v.crystallized);
+          const oathRange = hasRelic('oathBanner') ? 2 : 1;
+          if (vance && getHeroPassiveTier(vance) >= 3 && manhattan(vance.x, vance.y, tgt.x, tgt.y) <= oathRange) {
+            const cut = Math.max(3, Math.round(rawDmg * 0.4));
+            rawDmg = Math.max(1, rawDmg - cut);
+            vance.flashTimer = 10;
+            bumpComboChain(vance, `INTERCEPT -${cut}!`, '#00f0ff');
+            if (manhattan(vance.x, vance.y, unit.x, unit.y) <= 2 && !unit.ko) {
+              const cntDmg = Math.max(6, Math.round(vance.atk * 0.8));
+              unit.hp = Math.max(0, unit.hp - cntDmg);
+              unit.flashTimer = 12;
+              SFX.sword();
+              spawnPopup(unit, `OATH COUNTER -${cntDmg}`, '#00f0ff', -12);
+              addLog(`✦ Gunnar intercepted for ${tgt.name} & countered ${unit.name} for ${cntDmg}!`, 'player');
+              if (unit.hp <= 0) {
+                unit.ko = true;
+                unit.koTimer = 3;
+                unit.intent = null;
+                state.stats.kos++;
+                SFX.ko();
+              }
+            }
+          }
+        }
+
+        const blocked = Math.min(tgt.block, rawDmg);
+        tgt.block -= blocked;
+        const hpDmg = rawDmg - blocked;
+        tgt.hp = Math.max(0, tgt.hp - hpDmg);
+        tgt.flashTimer = 14;
+        triggerUnitHitReaction(tgt, unit, 7);
+        state.shakeTimer = (spec.vfxTier || 1) >= 3 ? 13 : isCrit ? 11 : 6;
+        vfx3d.triggerHitStop((spec.vfxTier || 1) >= 3 ? 5 : isCrit ? 4 : 2);
+
+        // Run Relic: Cairn Anchor (Reflect 50% of blocked damage back at attacker!)
+        if (blocked > 0 && tgt.team === 'player' && unit.team === 'enemy' && !unit.ko && hasRelic('cairnAnchor')) {
+          const reflect = Math.max(2, Math.round(blocked * 0.5));
+          unit.hp = Math.max(0, unit.hp - reflect);
+          unit.flashTimer = 10;
+          const at = getTile(unit.x, unit.y);
+          vfx3d.spawnSpell('relic', [tileToScreen(unit.x, unit.y, at ? at.height : 0)], null, 2);
+          spawnPopup(unit, `THORNS -${reflect}!`, '#7be0ff', -12);
+          addLog(`⚓ Cairn Anchor reflected ${reflect} blocked DMG to ${unit.name}!`, 'player');
+          if (unit.hp <= 0) {
+            unit.ko = true;
+            unit.koTimer = 3;
+            unit.intent = null;
+            state.stats.kos++;
+            SFX.ko();
+            addLog(`${unit.name} shattered against Cairn Anchor!`, 'player');
+          }
+        }
+
+        if (unit.team === 'player' && tgt.team === 'enemy') {
+          state.stats.dmgDealt += rawDmg;
+          totalJp += 15;
+          totalExp += 20;
+        }
+
+        if (spec.block && tgt !== unit) {
+          addUnitBlock(unit, spec.block);
+          if (!JOBS[unit.job]?.downfall?.parryOnly) spawnPopup(unit, `+${spec.block} BLK`, '#7be0ff', -12);
+        } else if (spec.block) {
+          addUnitBlock(unit, spec.block);
+          if (!JOBS[unit.job]?.downfall?.parryOnly) spawnPopup(unit, `+${spec.block} BLK`, '#7be0ff', -14);
+        }
+
+        if (isCrit) {
+          SFX.crit();
+          spawnPopup(tgt, blocked > 0 && hpDmg === 0 ? `BLK ${blocked}` : `${hpDmg}!`, blocked > 0 && hpDmg === 0 ? '#7be0ff' : '#ffe45e');
+        } else {
+          SFX.hit();
+          spawnPopup(tgt, blocked > 0 && hpDmg === 0 ? `BLK ${blocked}` : `${hpDmg}`, blocked > 0 && hpDmg === 0 ? '#7be0ff' : '#ff616d');
+        }
+
+        if (spec.drain && hpDmg > 0) {
+          const healAmt = Math.max(4, Math.round(hpDmg * spec.drain));
+          unit.hp = Math.min(unit.maxHp, unit.hp + healAmt);
+          spawnPopup(unit, `+${healAmt}`, '#6eff9b');
+        }
+
+        if (spec.energyOnHit && unit.team === 'player') {
+          unit.energy += spec.energyOnHit;
+          spawnPopup(unit, `+${spec.energyOnHit} EN`, '#ffe45e', -12);
+        }
+
+        if (spec.status && tgt.hp > 0) {
+          if (spec.status === 'slow' && tgt.passive === 'boneguard') {
+            spawnPopup(tgt, 'IMMUNE', '#a6b2d4', -10);
+          } else {
+            tgt.buffs[spec.status] = 2;
+            const lbl = spec.status === 'slow' ? 'SLOW' : spec.status === 'atkDown' ? 'ATK-' : 'DEF-';
+            spawnPopup(tgt, lbl, '#c78cff', -10);
+          }
+        }
+
+        addLog(
+          `${unit.name}'s ${spec.name} hits ${tgt.name} for ${rawDmg}${blocked ? ` (${blocked} blocked)` : ''}${isCrit ? ' CRIT!' : ''}!`,
+          unit.team
+        );
+
+        // Run Relic: Prism Catalyst (★★★ Rank III offensive cast triggers neon 40% aftershock!)
+        if (hasRelic('prismCatalyst') && unit.team === 'player' && (spec.rank || 1) >= 3 && tgt.hp > 0 && tgt.team === 'enemy') {
+          const shock = Math.max(5, Math.round(rawDmg * 0.4));
+          tgt.hp = Math.max(0, tgt.hp - shock);
+          const tt = getTile(tgt.x, tgt.y);
+          vfx3d.spawnSpell('bolt', [tileToScreen(tgt.x, tgt.y, tt ? tt.height : 0)], null, 2);
+          bumpComboChain(tgt, `AFTERSHOCK -${shock}!`, '#d946ff');
+          addLog(`◈ Prism Catalyst unleashed a ${shock} DMG neon aftershock on ${tgt.name}!`, 'player');
+        }
+
+        // Knockback, Pull & Cliff Fall Damage
+        if ((spec.id === 'shieldBash' || spec.id === 'auraBlast' || spec.knockback) && tgt.hp > 0 && tgt !== unit) {
+          applyKnockback(unit, tgt);
+        } else if (spec.pull && tgt.hp > 0 && tgt !== unit) {
+          applyPull(unit, tgt);
+        }
+
+        // Boss Phase II Awakening at <= 50% HP
+        checkBossPhaseTwo(tgt);
+
+        if (tgt.hp <= 0) {
+          tgt.ko = true;
+          tgt.koTimer = 3;
+          tgt.intent = null;
+          if (tgt.team === 'enemy') {
+            state.stats.kos++;
+            totalJp += 15;
+            totalExp += 25;
+            if (spec.energyOnKill && unit.team === 'player') {
+              unit.energy += spec.energyOnKill;
+              spawnPopup(unit, `+${spec.energyOnKill} EN`, '#ffe45e', -14);
+            }
+            if (hasRelic('bloodstoneRing') && unit.team === 'player') {
+              unit.hp = Math.min(unit.maxHp, unit.hp + 15);
+              unit.energy += 1;
+              bumpComboChain(unit, 'REAPER +15 HP +1 EN!', '#ff2e97');
+            }
+            if (Math.random() < 0.45) {
+              const drops = ['potion', 'ether', 'remedy', 'bombShard'];
+              const dropId = drops[Math.floor(Math.random() * drops.length)];
+              campaign.bag[dropId] = (campaign.bag[dropId] || 0) + 1;
+              addLog(`${tgt.name} dropped a ${ITEM_CATALOG[dropId].name}!`, 'system');
+            }
+          }
+          SFX.ko();
+          addLog(`${tgt.name} is KO'd!`, 'system');
+        }
+      } else {
+        SFX.miss();
+        spawnPopup(tgt, 'MISS', '#cfd8eb');
+        addLog(`${unit.name}'s ${spec.name} misses ${tgt.name}!`, unit.team);
+      }
+    }
+
+    // Consume 1 Arcane Charge after casting a magic card
+    if (spec.type === 'mag' && (unit.arcaneCharge || 0) > 0) {
+      unit.arcaneCharge = Math.max(0, unit.arcaneCharge - 1);
+    }
+
+    // Consume Lyra's Momentum after playing a card (Tier III refunds +1 Step!)
+    if (pending.kind === 'card' && unit.id === 'p_lyra' && unit.momentumReady) {
+      unit.momentumReady = false;
+      if (getHeroPassiveTier(unit) >= 3) {
+        unit.turnMoveLeft = (unit.turnMoveLeft || 0) + 1;
+        bumpComboChain(unit, '+1 KITE STEP!', '#39ff14');
+      }
+    }
+
+    // Enemy passive: Undead Boneguard (+6 Block after attacking)
+    if (unit.passive === 'boneguard' && !unit.ko) {
+      addUnitBlock(unit, 6);
+    }
+
+    if (unit.team === 'player' && totalJp > 0) {
+      awardHeroProgress(unit, totalExp, totalJp);
+    }
+
+    await sleep(anyHit ? 340 : 180);
+    } catch (err) {
+      console.error('[CAIRNBOUND executeAction recovery]', err);
+    } finally {
+      if (unit) {
+        unit.pose = 'front0';
+        unit.lungeX = 0;
+        unit.lungeY = 0;
+      }
+      if (vfx3d.setStageDim) vfx3d.setStageDim(0);
+      state.cardAnimLock = false;
+      refreshEnemyIntents();
+      updateActiveCard();
+      updateForecastCard();
+      renderTurnQueue();
+      if (!checkBattleEnd() && unit && unit.team === 'player' && !unit.isFamiliar && state.mode === 'animating') {
+        openHandMode();
+      }
+    }
+  }
+
+  // ---------- Enemy AI ----------
+
+  async function runEnemyAI(aiUnit) {
+    try {
+      await sleep(340);
+      if (!state.stage || state.mode === 'ended' || checkBattleEnd()) return;
+      if (aiUnit.ko || aiUnit.crystallized) return;
+
+      const bestPlan = evaluateBestEnemyAction(aiUnit);
+      const livingPlayers = state.units.filter((u) => u.team === 'player' && !u.ko && !u.crystallized);
+      if (livingPlayers.length === 0) return;
+
+      if (bestPlan) {
+        if (bestPlan.path.length > 1) {
+          await executeMove(aiUnit, bestPlan.path);
+          if (checkBattleEnd() || aiUnit.ko || aiUnit.crystallized) return;
+          await sleep(160);
+        }
+        await executeAction(aiUnit, bestPlan.act, bestPlan.tx, bestPlan.ty);
+      } else {
+        const moveMap = computeMoveTiles(aiUnit, aiUnit.move);
+        let bestMove = null;
+        let bestDist = Infinity;
+        for (const path of moveMap.values()) {
+          const dest = path[path.length - 1];
+          for (const p of livingPlayers) {
+            const d = manhattan(dest.x, dest.y, p.x, p.y);
+            if (d < bestDist) {
+              bestDist = d;
+              bestMove = path;
+            }
+          }
+        }
+        if (bestMove && bestMove.length > 1) {
+          await executeMove(aiUnit, bestMove);
+          if (checkBattleEnd() || aiUnit.ko || aiUnit.crystallized) return;
+        }
+        let nearest = livingPlayers[0];
+        let nd = Infinity;
+        for (const p of livingPlayers) {
+          const d = manhattan(aiUnit.x, aiUnit.y, p.x, p.y);
+          if (d < nd) {
+            nd = d;
+            nearest = p;
+          }
+        }
+        const dx = nearest.x - aiUnit.x;
+        const dy = nearest.y - aiUnit.y;
+        if (Math.abs(dx) >= Math.abs(dy)) aiUnit.facing = dx >= 0 ? 1 : 3;
+        else aiUnit.facing = dy >= 0 ? 2 : 0;
+
+        aiUnit.ct = Math.min(80, aiUnit.ct + 20);
+        addLog(`${aiUnit.name} advances and holds position.`, 'enemy');
+      }
+
+      await sleep(220);
+    } catch (err) {
+      console.error('[CAIRNBOUND runEnemyAI recovery]', err);
+    } finally {
+      if (state.stage && state.mode !== 'ended' && !checkBattleEnd()) {
+        // Enemy draws next turn's hand now so its Intention shows upcoming merged cards!
+        if (aiUnit && !aiUnit.ko && !aiUnit.crystallized) {
+          discardHand(aiUnit);
+          aiUnit.energy = 3;
+          drawCards(aiUnit, getEnemyDrawCount(aiUnit), false);
+        }
+        refreshEnemyIntents();
+        advanceToNextTurn();
+      }
+    }
+  }
+
+  // ---------- Classic Pixel Particles & Popups ----------
+
+  function spawnPopup(unit, text, color, offsetY = 0) {
+    const t = getTile(unit.x, unit.y);
+    const { sx, sy } = tileToScreen(unit.x, unit.y, t ? t.height : 0);
+    state.popups.push({ x: sx, y: sy - 34 + offsetY, vy: -0.8, text, color, life: 46 });
+  }
+
+  function spawnProjectile(x0, y0, x1, y1, color) {
+    state.projectiles.push({ x0, y0, x1, y1, t: 0, speed: 0.085 * state.speedMult, color });
+  }
+
+  function spawnVfx(vfxType, tx, ty, aoe) {
+    const tiles = computeAoeTiles(tx, ty, aoe);
+    const paletteMap = {
+      fire: ['#ff4526', '#ff9933', '#ffe666'],
+      bolt: ['#fff37a', '#70e0ff', '#ffffff'],
+      ice: ['#9ef2ff', '#4cb3ff', '#ffffff'],
+      heal: ['#6eff9b', '#b8ffd0', '#ffe875'],
+      holy: ['#fff8bd', '#ffd24c', '#ffffff'],
+      buff: ['#ffd24c', '#72c8ff', '#ffffff'],
+      block: ['#7be0ff', '#b8f0ff', '#ffffff'],
+      dark: ['#a832ff', '#ff3b73', '#2d1042'],
+      slash: ['#ffffff', '#ffe680', '#ff6b6b'],
+      bash: ['#ffd27a', '#ff9955', '#ffffff'],
+      arrow: ['#ffffff', '#ffe082', '#d9a45b'],
+    };
+    const colors = paletteMap[vfxType] || paletteMap.slash;
+
+    for (const k of tiles) {
+      const [x, y] = k.split(',').map(Number);
+      const h = getTile(x, y)?.height || 0;
+      const { sx, sy } = tileToScreen(x, y, h);
+      for (let i = 0; i < 10; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const spd = 0.5 + Math.random() * 1.6;
+        state.particles.push({
+          x: sx + (Math.random() - 0.5) * 16,
+          y: sy - 10 + (Math.random() - 0.5) * 12,
+          vx: Math.cos(angle) * spd * 0.7,
+          vy: (vfxType === 'heal' || vfxType === 'fire' ? -1.0 : -0.45) + Math.sin(angle) * spd * 0.6,
+          size: Math.random() < 0.4 ? 3 : 2,
+          color: colors[i % colors.length],
+          life: 24 + Math.floor(Math.random() * 12),
+        });
+      }
+    }
+  }
+
+  // ---------- HUD Sync ----------
+
+  function renderBuffPills(el, unit) {
+    const pills = [];
+    if (unit.ko) {
+      pills.push(`<span class="buff-pill ko">KO (${Math.ceil(unit.koTimer)})</span>`);
+    } else {
+      if (unit.parry > 0) pills.push(`<span class="buff-pill defUp">PARRY ×${unit.parry}</span>`);
+      if (unit.arcaneCharge > 0) pills.push(`<span class="buff-pill atkUp">ARCANE ×${unit.arcaneCharge}</span>`);
+      if (unit.buffs.atkUp > 0) pills.push(`<span class="buff-pill atkUp">ATK+</span>`);
+      if (unit.buffs.defUp > 0) pills.push(`<span class="buff-pill defUp">DEF+</span>`);
+      if (unit.buffs.slow > 0) pills.push(`<span class="buff-pill slow">SLOW</span>`);
+      if (unit.buffs.atkDown > 0) pills.push(`<span class="buff-pill atkDown">ATK-</span>`);
+      if (unit.buffs.defDown > 0) pills.push(`<span class="buff-pill defDown">DEF-</span>`);
+    }
+    el.innerHTML = pills.join('');
+  }
+
+  function updateActiveCard() {
+    const u = state.activeUnit;
+    if (!u) return;
+    applyPortraitToImg(dom.actPortrait, u, u.job);
+    dom.actName.textContent = u.name;
+    const lvStr = u.heroRef ? `Lv.${u.heroRef.level} ` : '';
+    dom.actJob.textContent = `${lvStr}${u.jobTitle} • ${u.team === 'player' ? 'Ally' : 'Enemy'}`;
+    renderBuffPills(dom.actBuffs, u);
+    dom.actHpFill.style.width = `${(u.hp / u.maxHp) * 100}%`;
+    dom.actHpText.textContent = `${u.hp}/${u.maxHp}`;
+    dom.actBlkFill.style.width = `${Math.min(100, (u.block / 35) * 100)}%`;
+    dom.actBlkText.textContent = `${u.block}`;
+    dom.actCtFill.style.width = `${Math.min(100, u.ct)}%`;
+    dom.actCtText.textContent = `${u.ct}`;
+    dom.actMiniStats.innerHTML = `
+      <span>ATK ${u.atk}</span>
+      <span>MAG ${u.mag}</span>
+      <span>DEF ${u.def}</span>
+      <span>SPD ${u.spd}</span>
+    `;
+    updateInnatePill(u);
+  }
+
+  function updateInnatePill(u) {
+    if (!dom.actInnatePill) return;
+    const p = u && u.team === 'player' ? MetaSystem.HERO_PASSIVES[u.id] : null;
+    if (!p) {
+      dom.actInnatePill.classList.add('hidden');
+      return;
+    }
+    const tier = getHeroPassiveTier(u);
+    const roman = tier === 3 ? 'III' : tier === 2 ? 'II' : 'I';
+    let armed = false;
+    let statusText = `${p.name} ${roman}`;
+
+    if (u.id === 'p_vance') {
+      const range = hasRelic('oathBanner') ? 2 : 1;
+      armed = state.units.some((al) => al !== u && al.team === 'player' && !al.ko && !al.crystallized && manhattan(u.x, u.y, al.x, al.y) <= range);
+      statusText = armed ? `✦ SHIELD BROTHER ${roman} ARMED (+${tier === 1 ? 6 : tier === 2 ? 10 : 14} BLK)` : `SHIELD BROTHER ${roman}: Stand next to ally`;
+    } else if (u.id === 'p_lyra') {
+      armed = !!u.momentumReady;
+      const req = hasRelic('windwalkerSpurs') ? 1 : 2;
+      statusText = armed
+        ? `⚡ STRIDE ${roman} ARMED (+${tier === 1 ? 20 : tier === 2 ? 30 : 40}%)`
+        : `STRIDE ${roman}: Move ${Math.max(0, req - (u.tilesMovedTurn || 0))} tile(s)`;
+    } else if (u.id === 'p_mordecai') {
+      const maxT = tier >= 3 ? 2 : 1;
+      armed = (u.synthesisCountTurn || 0) < maxT;
+      statusText = armed ? `◈ KINDLED ${roman}: Fuse ready (${maxT - (u.synthesisCountTurn || 0)} left)` : `KINDLED ${roman}: Triggered`;
+    } else if (u.id === 'p_elara') {
+      armed = true;
+      statusText = `✦ HEARTH EMBER ${roman}: Burn heals${tier >= 3 ? ' team + ★!' : ' ally'}`;
+    }
+
+    dom.actInnatePill.style.setProperty('--neon-c', p.color);
+    dom.actInnatePill.textContent = statusText;
+    dom.actInnatePill.title = p.tiers[tier - 1].desc;
+    dom.actInnatePill.classList.toggle('armed', armed);
+    dom.actInnatePill.classList.remove('hidden');
+  }
+
+  function updateForecastCard() {
+    const tile = getTile(state.hoverTile.x, state.hoverTile.y);
+    if (!tile) return;
+    const tInfo = TERRAIN_INFO[tile.terrain];
+    const prop = getPropAt(state.hoverTile.x, state.hoverTile.y);
+    const propLabel = prop ? ` • ${prop.kind.toUpperCase()}` : '';
+    const hz = state.hazards.get(tileKey(state.hoverTile.x, state.hoverTile.y));
+    const hzLabel = hz ? (hz.kind === 'fire' ? ' • 🔥BURN' : hz.kind === 'frost' ? ' • ❄FROST' : ' • ⚡SHOCK') : '';
+    const tileLight = getTileLight(state.hoverTile.x, state.hoverTile.y);
+    const lightTag = tileLight.total > 0 ? ' • ☀ LIT' : ' • 🌑 SHADOW';
+    dom.tileInfoRow.innerHTML = `
+      <span>${tInfo.name}${propLabel}${hzLabel} (${state.hoverTile.x},${state.hoverTile.y})</span>
+      <span>H${tile.height}${tInfo.evade ? ` • Evd +${tInfo.evade}%` : ''}${lightTag}</span>
+    `;
+
+    const hoveredUnit = getUnitAt(state.hoverTile.x, state.hoverTile.y, true);
+    if (!hoveredUnit) {
+      dom.targetSection.classList.add('hidden');
+      return;
+    }
+
+    dom.targetSection.classList.remove('hidden');
+    applyPortraitToImg(dom.tgtPortrait, hoveredUnit, hoveredUnit.job);
+    dom.tgtName.textContent = hoveredUnit.name;
+    dom.tgtJob.textContent = `${hoveredUnit.jobTitle}${hoveredUnit.boss ? ' ★' : ''}`;
+    renderBuffPills(dom.tgtBuffs, hoveredUnit);
+
+    const hpPct = (hoveredUnit.hp / hoveredUnit.maxHp) * 100;
+    dom.tgtHpFill.style.width = `${hpPct}%`;
+    dom.tgtHpPreview.style.width = `${hpPct}%`;
+    dom.tgtHpText.textContent = `${hoveredUnit.hp}/${hoveredUnit.maxHp}`;
+    dom.tgtBlkFill.style.width = `${Math.min(100, (hoveredUnit.block / 35) * 100)}%`;
+    dom.tgtBlkText.textContent = `${hoveredUnit.block}`;
+
+    if (hoveredUnit.team === 'enemy' && hoveredUnit.passive && ENEMY_PASSIVES[hoveredUnit.passive]) {
+      const p = ENEMY_PASSIVES[hoveredUnit.passive];
+      dom.passiveReadout.classList.remove('hidden');
+      dom.passiveReadout.innerHTML = `PASSIVE: <b>${escapeHtml(p.name)}</b> — ${escapeHtml(p.desc)}`;
+    } else {
+      dom.passiveReadout.classList.add('hidden');
+    }
+
+    if (hoveredUnit.team === 'enemy' && hoveredUnit.intent && !hoveredUnit.ko) {
+      const it = hoveredUnit.intent;
+      dom.intentReadout.classList.remove('hidden');
+      dom.intentReadout.innerHTML = it.inRangeNow
+        ? `INTENT: <b>${escapeHtml(it.skillName)}</b> → ${escapeHtml(it.targetName)} (Threat!)`
+        : `INTENT: Advancing toward <b>${escapeHtml(it.targetName)}</b>`;
+    } else {
+      dom.intentReadout.classList.add('hidden');
+    }
+
+    const isTargeting =
+      state.mode === 'target' &&
+      state.activeUnit &&
+      state.aoeTiles.has(tileKey(hoveredUnit.x, hoveredUnit.y));
+
+    if (!isTargeting) {
+      dom.forecastBox.classList.add('hidden');
+      return;
+    }
+
+    const spec = getActionSpec(state.activeUnit, state.pendingAction);
+    if ((hoveredUnit.ko && spec.type !== 'revive') || (!hoveredUnit.ko && spec.type === 'revive')) {
+      dom.forecastBox.classList.add('hidden');
+      return;
+    }
+
+    const prev = previewActionOnUnit(state.activeUnit, hoveredUnit, spec);
+    dom.forecastBox.classList.remove('hidden');
+
+    const mainRow = dom.forecastBox.querySelector('.forecast-main');
+    mainRow.classList.toggle('heal', prev.isHeal);
+
+    if (prev.isBlock) {
+      dom.fcLabel.textContent = 'BLOCK';
+      dom.fcDmg.textContent = `+${prev.amount}`;
+    } else if (prev.isBuff) {
+      dom.fcLabel.textContent = 'BUFF';
+      dom.fcDmg.textContent = spec.name;
+    } else if (prev.isEnergy) {
+      dom.fcLabel.textContent = 'ENERGY';
+      dom.fcDmg.textContent = `+${prev.amount}`;
+    } else if (prev.isHeal) {
+      dom.fcLabel.textContent = 'HEAL';
+      dom.fcDmg.textContent = `+${prev.amount}`;
+    } else {
+      dom.fcLabel.textContent = 'DMG';
+      dom.fcDmg.textContent = `${prev.amount}`;
+      const netHpDmg = Math.max(0, prev.amount - hoveredUnit.block);
+      const remainPct = Math.max(0, ((hoveredUnit.hp - netHpDmg) / hoveredUnit.maxHp) * 100);
+      dom.tgtHpFill.style.width = `${remainPct}%`;
+      dom.tgtHpPreview.style.width = `${hpPct}%`;
+    }
+
+    dom.fcHit.textContent = `${prev.hit}% HIT`;
+    dom.fcTags.innerHTML = prev.tags
+      .map((t) => `<span class="fc-tag ${t === 'LETHAL' || t.includes('UPHILL') ? 'danger' : ''}">${t}</span>`)
+      .join('');
+  }
+
+  // ---------- 2.5D Pixel Renderer (640x360, 2x Crisp Sprites) ----------
+
+  function drawIsoTile(x, y, tile) {
+    const tInfo = TERRAIN_INFO[tile.terrain];
+    const { sx, sy } = tileToScreen(x, y, tile.height);
+    const quad = getTileQuad(x, y, tile.height);
+    const baseDepth = tile.height * ELEV_H + 13;
+
+    // Front-most 2 cliff faces (edges with largest average screen Y)
+    const edges = [
+      { a: quad[0], b: quad[1], midX: (quad[0].sx + quad[1].sx) * 0.5, midY: (quad[0].sy + quad[1].sy) * 0.5 },
+      { a: quad[1], b: quad[2], midX: (quad[1].sx + quad[2].sx) * 0.5, midY: (quad[1].sy + quad[2].sy) * 0.5 },
+      { a: quad[2], b: quad[3], midX: (quad[2].sx + quad[3].sx) * 0.5, midY: (quad[2].sy + quad[3].sy) * 0.5 },
+      { a: quad[3], b: quad[0], midX: (quad[3].sx + quad[0].sx) * 0.5, midY: (quad[3].sy + quad[0].sy) * 0.5 },
+    ];
+    edges.sort((e1, e2) => e2.midY - e1.midY);
+    const frontEdges = edges.slice(0, 2);
+    const leftEdge = frontEdges[0].midX <= frontEdges[1].midX ? frontEdges[0] : frontEdges[1];
+    const rightEdge = leftEdge === frontEdges[0] ? frontEdges[1] : frontEdges[0];
+
+    const drawCliffFace = (edge, fillColor) => {
+      ctx.fillStyle = fillColor;
+      ctx.beginPath();
+      ctx.moveTo(edge.a.sx, edge.a.sy);
+      ctx.lineTo(edge.b.sx, edge.b.sy);
+      ctx.lineTo(edge.b.sx, edge.b.sy + baseDepth);
+      ctx.lineTo(edge.a.sx, edge.a.sy + baseDepth);
+      ctx.closePath();
+      ctx.fill();
+
+      if (tile.terrain !== 'W') {
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.beginPath();
+        ctx.moveTo(edge.a.sx, edge.a.sy);
+        ctx.lineTo(edge.b.sx, edge.b.sy);
+        ctx.lineTo(edge.b.sx, edge.b.sy + 2);
+        ctx.lineTo(edge.a.sx, edge.a.sy + 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing ember-crack accents on volcanic/Underpeak high cliff faces (height >= 2)
+        const sid = state.stage?.id || '';
+        if (tile.height >= 2 && (sid === 'volcanicForge' || sid.startsWith('underpeak'))) {
+          const glowA = 0.35 + 0.25 * Math.sin(state.tick * 0.1 + x + y);
+          ctx.strokeStyle = `rgba(255, 110, 42, ${glowA})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(edge.midX - 3, edge.midY + 4);
+          ctx.lineTo(edge.midX + 1, edge.midY + Math.min(baseDepth - 3, 12));
+          ctx.lineTo(edge.midX - 1, edge.midY + Math.min(baseDepth - 1, 18));
+          ctx.stroke();
+        }
+      }
+    };
+
+    drawCliffFace(leftEdge, tInfo.sideL);
+    drawCliffFace(rightEdge, tInfo.sideR);
+
+    // Master Nordic HD-2D Isometric Tile Block PNG (when camera is settled; vector fallback during Q/E rotation & Water/Bridge)
+    let drewTilePng = false;
+    const isCameraSettled = Math.abs(state.rotAngle - state.rotTargetAngle) < 0.025;
+    if (isCameraSettled && tile.terrain !== 'W' && tile.terrain !== 'B' && window.Sprites && typeof window.Sprites.getTileSprite === 'function') {
+      const v = (x * 31 + y * 17) & 3;
+      let tileSpriteKey = null;
+      if (tile.terrain === 'G') tileSpriteKey = v === 0 ? 'grass_autumn' : 'grass';
+      else if (tile.terrain === 'S') tileSpriteKey = v === 0 ? 'earth' : 'stone';
+      else if (tile.terrain === 'R') tileSpriteKey = 'ruin';
+      else if (tile.terrain === 'N') tileSpriteKey = v === 0 ? 'snow_stone' : 'snow';
+      else if (tile.terrain === 'I') tileSpriteKey = 'glacier';
+      else if (tile.terrain === 'C') tileSpriteKey = 'ice';
+      else if (tile.terrain === 'M') tileSpriteKey = 'basalt';
+
+      const tileImg = tileSpriteKey ? window.Sprites.getTileSprite(tileSpriteKey) : null;
+      if (tileImg && tileImg.width > 0 && tileImg.height > 0) {
+        const drawW = 50;
+        const drawH = Math.round(50 * (tileImg.height / tileImg.width));
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - 13);
+        ctx.lineTo(sx + 25, sy);
+        ctx.lineTo(sx + 25, sy + baseDepth);
+        ctx.lineTo(sx, sy + 13 + baseDepth);
+        ctx.lineTo(sx - 25, sy + baseDepth);
+        ctx.lineTo(sx - 25, sy);
+        ctx.closePath();
+        ctx.clip();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(tileImg, Math.round(sx - 25), Math.round(sy - 13), drawW, drawH);
+        ctx.imageSmoothingEnabled = false;
+        ctx.restore();
+        drewTilePng = true;
+
+        // Crisp 1px sunlit bevel highlight along top-front diamond edges for clean elevation separation
+        ctx.strokeStyle = 'rgba(225, 242, 255, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx - 24, sy);
+        ctx.lineTo(sx, sy + 12.5);
+        ctx.lineTo(sx + 24, sy);
+        ctx.stroke();
+      }
+    }
+
+    if (!drewTilePng) {
+    // Top face
+    const isAlt = (x + y) % 2 === 1;
+    let topColor = isAlt ? tInfo.top2 : tInfo.top1;
+    if (tile.terrain === 'W') {
+      const shimmer = Math.sin(state.tick * 0.08 + x + y) > 0.35;
+      topColor = shimmer ? '#3782bf' : topColor;
+    } else if (tile.terrain === 'C') {
+      const pulse = Math.sin(state.tick * 0.1 + x * 0.7) > 0.2;
+      topColor = pulse ? '#66d3f2' : topColor;
+    }
+
+    ctx.fillStyle = topColor;
+    ctx.beginPath();
+    ctx.moveTo(quad[0].sx, quad[0].sy);
+    ctx.lineTo(quad[1].sx, quad[1].sy);
+    ctx.lineTo(quad[2].sx, quad[2].sy);
+    ctx.lineTo(quad[3].sx, quad[3].sy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sunlit bevel on top-most 2 edges + crisp border
+    const backEdges = edges.slice(2, 4);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.lineWidth = 1;
+    for (const be of backEdges) {
+      ctx.beginPath();
+      ctx.moveTo(be.a.sx, be.a.sy + 0.6);
+      ctx.lineTo(be.b.sx, be.b.sy + 0.6);
+      ctx.stroke();
+    }
+
+    // Snow-dusted top-edge highlight on high-elevation alpine crags (height >= 2)
+    const stageIdNow = state.stage?.id || '';
+    const isVolcanicStage = stageIdNow === 'volcanicForge' || stageIdNow.startsWith('underpeak');
+    if ((tile.terrain === 'S' || tile.terrain === 'R') && tile.height >= 2 && !isVolcanicStage) {
+      ctx.strokeStyle =
+        tile.height >= 4 ? 'rgba(238, 250, 255, 0.68)' : tile.height >= 3 ? 'rgba(220, 240, 255, 0.48)' : 'rgba(210, 234, 255, 0.26)';
+      ctx.lineWidth = tile.height >= 4 ? 2 : 1.4;
+      for (const be of backEdges) {
+        ctx.beginPath();
+        ctx.moveTo(be.a.sx, be.a.sy + 0.8);
+        ctx.lineTo(be.b.sx, be.b.sy + 0.8);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+      if (tile.height >= 3) {
+        ctx.fillStyle = 'rgba(240, 250, 255, 0.55)';
+        ctx.fillRect(Math.round(sx - 2), Math.round(sy - 5), 2, 1);
+        if ((x + y) % 2 === 0) {
+          ctx.fillRect(Math.round(sx + 4), Math.round(sy - 3), 2, 1);
+        }
+      }
+    }
+
+    // Animated caustic shimmer bars on Water (W) tiles
+    if (tile.terrain === 'W') {
+      const waveOff = Math.sin(state.tick * 0.09 + x * 1.1 + y * 0.7) * 3;
+      ctx.fillStyle = 'rgba(170, 232, 255, 0.28)';
+      ctx.fillRect(Math.round(sx - 6 + waveOff), Math.round(sy - 2), 6, 1);
+      ctx.fillRect(Math.round(sx + 1 - waveOff), Math.round(sy + 2), 5, 1);
+    } else if (tile.terrain === 'I') {
+      // Diagonal crystal sheen on Glacier Ice (I)
+      ctx.strokeStyle = 'rgba(235, 252, 255, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx - 6, sy - 2);
+      ctx.lineTo(sx + 4, sy + 2);
+      ctx.stroke();
+    } else if (tile.terrain === 'M') {
+      // Glowing ember seams on Hearth Basalt (M)
+      const emA = 0.35 + 0.25 * Math.sin(state.tick * 0.11 + x + y);
+      ctx.fillStyle = `rgba(255, 118, 42, ${emA})`;
+      ctx.fillRect(Math.round(sx - 5), Math.round(sy - 1), 4, 1);
+      ctx.fillRect(Math.round(sx + 2), Math.round(sy + 1), 3, 1);
+    } else if (tile.terrain === 'N') {
+      // Soft snowdrift crest on Deep Snow (N)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.fillRect(Math.round(sx - 6), Math.round(sy - 2), 7, 1);
+      ctx.fillRect(Math.round(sx + 1), Math.round(sy + 1), 5, 1);
+    }
+    }
+
+    // RTX-like dynamic tile illumination tint from nearby braziers/lanterns/crystals/monoliths
+    const tLight = getTileLight(x, y);
+    if (tLight.warm > 0 || tLight.cool > 0) {
+      if (tLight.warm >= tLight.cool) {
+        const a = Math.min(0.24, tLight.warm * 0.16);
+        fillQuad(quad, sx, sy, 0.04, `rgba(255, 178, 86, ${a})`);
+      } else {
+        const a = Math.min(0.24, tLight.cool * 0.16);
+        fillQuad(quad, sx, sy, 0.04, `rgba(96, 232, 255, ${a})`);
+      }
+    }
+
+    if (!drewTilePng) {
+    ctx.strokeStyle = 'rgba(10, 14, 24, 0.36)';
+    ctx.beginPath();
+    ctx.moveTo(quad[0].sx, quad[0].sy);
+    ctx.lineTo(quad[1].sx, quad[1].sy);
+    ctx.lineTo(quad[2].sx, quad[2].sy);
+    ctx.lineTo(quad[3].sx, quad[3].sy);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Deterministic pixel-textured isometric tile tops (seeded from x, y — zero flicker)
+    const tileSeed = ((x * 37 + y * 73 + x * y * 11) >>> 0) % 97;
+    if (tile.terrain === 'G') {
+      // Tiny alpine grass tufts
+      const ox = (tileSeed % 7) - 3;
+      const oy = ((tileSeed >> 2) % 3) - 1;
+      ctx.fillStyle = '#6fb559';
+      ctx.fillRect(Math.round(sx - 5 + ox), Math.round(sy - 2 + oy), 1, 2);
+      ctx.fillRect(Math.round(sx - 3 + ox), Math.round(sy - 3 + oy), 1, 3);
+      ctx.fillStyle = '#8ad16e';
+      ctx.fillRect(Math.round(sx + 3 - ox * 0.5), Math.round(sy + 1 - oy), 1, 2);
+      ctx.fillRect(Math.round(sx + 5 - ox * 0.5), Math.round(sy + 2 - oy), 1, 1);
+    } else if (tile.terrain === 'S' || tile.terrain === 'R') {
+      // Chiseled stone seams & speckled grain
+      const ox = (tileSeed % 5) - 2;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.17)';
+      ctx.fillRect(Math.round(sx - 6 + ox), Math.round(sy), 5, 1);
+      ctx.fillRect(Math.round(sx + 1 - ox), Math.round(sy - 3), 4, 1);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+      ctx.fillRect(Math.round(sx - 5 + ox), Math.round(sy - 1), 3, 1);
+      ctx.fillRect(Math.round(sx + 3), Math.round(sy + 2), 2, 1);
+      if (tile.terrain === 'R' && tileSeed % 3 === 0) {
+        ctx.fillStyle = '#538a45';
+        ctx.fillRect(Math.round(sx - 7), Math.round(sy + 1), 2, 2);
+      }
+    } else if (tile.terrain === 'M') {
+      // Basalt grain + subtle chiseled seams
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      ctx.fillRect(Math.round(sx - 6 + (tileSeed % 4)), Math.round(sy + 2), 5, 1);
+      ctx.fillStyle = 'rgba(255, 180, 110, 0.14)';
+      ctx.fillRect(Math.round(sx + 2 - (tileSeed % 3)), Math.round(sy - 2), 2, 1);
+    } else if (tile.terrain === 'N') {
+      // Snowdrift highlights + cool shadow flecks
+      const ox = (tileSeed % 5) - 2;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+      ctx.fillRect(Math.round(sx - 5 + ox), Math.round(sy - 3), 5, 1);
+      ctx.fillRect(Math.round(sx + 1 - ox), Math.round(sy + 2), 4, 1);
+      ctx.fillStyle = 'rgba(148, 190, 232, 0.30)';
+      ctx.fillRect(Math.round(sx - 4 + ox), Math.round(sy - 2), 4, 1);
+      ctx.fillRect(Math.round(sx + 3), Math.round(sy - 1), 2, 1);
+    } else if (tile.terrain === 'I') {
+      // Diagonal glacial frost-cracks & specular glints
+      ctx.fillStyle = 'rgba(180, 238, 255, 0.42)';
+      ctx.fillRect(Math.round(sx - 4 + (tileSeed % 3)), Math.round(sy + 1), 3, 1);
+      ctx.fillRect(Math.round(sx + 2), Math.round(sy - 2), 2, 1);
+      if (tileSeed % 2 === 0) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.fillRect(Math.round(sx - 1 + (tileSeed % 4)), Math.round(sy - 3), 2, 1);
+      }
+    } else if (tile.terrain === 'B') {
+      ctx.fillStyle = 'rgba(30,15,5,0.35)';
+      ctx.fillRect(Math.round(sx - 10), Math.round(sy - 2), 20, 1);
+      ctx.fillRect(Math.round(sx - 8), Math.round(sy + 3), 16, 1);
+    } else if (tile.terrain === 'W') {
+      // Gentle shimmering pixel ripples
+      const wave = Math.round(Math.sin(state.tick * 0.08 + tileSeed * 0.4) * 3);
+      ctx.fillStyle = 'rgba(205, 244, 255, 0.34)';
+      ctx.fillRect(Math.round(sx - 5 + wave), Math.round(sy), 6, 1);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fillRect(Math.round(sx + 1 - wave), Math.round(sy - 2), 3, 1);
+    } else if (tile.terrain === 'C') {
+      ctx.fillStyle = '#d4fbff';
+      ctx.fillRect(Math.round(sx - 2), Math.round(sy - 3), 4, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(sx + 3 - (tileSeed % 3)), Math.round(sy + 1), 2, 1);
+    }
+    }
+
+    // Neighbor height drop shadow (restrained cool-navy so rich tile colors pop)
+    const upTile = getTile(x, y - 1);
+    const leftTile = getTile(x - 1, y);
+    if ((upTile && upTile.height > tile.height) || (leftTile && leftTile.height > tile.height)) {
+      fillQuad(quad, sx, sy, 0.08, 'rgba(6, 10, 24, 0.10)');
+    }
+
+    // Beat 3: Persistent Elemental Tile Decals (scorch fissures, frost-rime facets, static arcs, holy motes)
+    const decal = state.tileDecals && state.tileDecals.get(tileKey(x, y));
+    if (decal) {
+      const ds = decal.seed || 0;
+      if (decal.element === 'fire') {
+        const emPulse = 0.45 + 0.25 * Math.sin(state.tick * 0.14 + ds);
+        ctx.fillStyle = 'rgba(28, 12, 8, 0.42)';
+        ctx.fillRect(Math.round(sx - 7), Math.round(sy - 1), 14, 3);
+        ctx.strokeStyle = `rgba(255, 118, 42, ${emPulse})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx - 6, sy - 1);
+        ctx.lineTo(sx - 1, sy + 1);
+        ctx.lineTo(sx + 5, sy - 2);
+        ctx.stroke();
+      } else if (decal.element === 'ice') {
+        ctx.fillStyle = 'rgba(186, 245, 255, 0.34)';
+        ctx.fillRect(Math.round(sx - 6), Math.round(sy - 2), 6, 2);
+        ctx.fillRect(Math.round(sx + 1), Math.round(sy + 1), 5, 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.fillRect(Math.round(sx - 3 + (ds % 5)), Math.round(sy - 2), 2, 1);
+      } else if (decal.element === 'lightning') {
+        if ((state.tick + ds) % 14 < 5) {
+          ctx.strokeStyle = (state.tick + ds) % 2 === 0 ? '#a8f4ff' : '#c084ff';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx - 6, sy + 1);
+          ctx.lineTo(sx - 1, sy - 2);
+          ctx.lineTo(sx + 2, sy + 1);
+          ctx.lineTo(sx + 6, sy - 1);
+          ctx.stroke();
+        }
+      } else if (decal.element === 'holy') {
+        const lift = (state.tick * 0.25 + ds) % 8;
+        ctx.fillStyle = 'rgba(255, 242, 166, 0.72)';
+        ctx.fillRect(Math.round(sx - 4 + (ds % 3)), Math.round(sy - lift), 2, 2);
+        ctx.fillStyle = 'rgba(255, 216, 89, 0.58)';
+        ctx.fillRect(Math.round(sx + 3 - (ds % 3)), Math.round(sy + 2 - ((lift + 4) % 8)), 1, 2);
+      }
+    }
+
+    // Tactical Highlights & Environmental Tile Hazards
+    const k = tileKey(x, y);
+    const hz = state.hazards.get(k);
+    if (hz) {
+      const hzPulse = 0.28 + 0.14 * Math.sin(state.tick * 0.18 + x + y);
+      if (hz.kind === 'fire') {
+        fillQuad(quad, sx, sy, 0.08, `rgba(255, 88, 28, ${hzPulse})`);
+        strokeQuad(quad, sx, sy, 0.08, '#ffae42');
+        const fy = Math.round(Math.sin(state.tick * 0.25 + x) * 2);
+        ctx.fillStyle = '#ffe45e';
+        ctx.fillRect(Math.round(sx - 3), Math.round(sy - 3 + fy), 2, 3);
+        ctx.fillRect(Math.round(sx + 2), Math.round(sy - 1 - fy), 2, 3);
+      } else if (hz.kind === 'frost') {
+        fillQuad(quad, sx, sy, 0.08, `rgba(92, 225, 255, ${hzPulse})`);
+        strokeQuad(quad, sx, sy, 0.08, '#b8f7ff');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(Math.round(sx - 4), Math.round(sy - 1), 2, 2);
+        ctx.fillRect(Math.round(sx + 3), Math.round(sy + 1), 2, 2);
+      } else if (hz.kind === 'shock') {
+        fillQuad(quad, sx, sy, 0.08, `rgba(255, 232, 74, ${hzPulse})`);
+        strokeQuad(quad, sx, sy, 0.08, '#fff59d');
+      }
+    }
+    const pulseAlpha = 0.38 + 0.14 * Math.sin(state.tick * 0.12);
+
+    if (state.moveTiles.has(k)) {
+      fillQuad(quad, sx, sy, 0.08, `rgba(62, 145, 255, ${pulseAlpha})`);
+      strokeQuad(quad, sx, sy, 0.08, '#85c0ff');
+    } else if (state.aoeTiles.has(k) && state.mode === 'target') {
+      fillQuad(quad, sx, sy, 0.08, `rgba(255, 165, 50, ${pulseAlpha + 0.15})`);
+      strokeQuad(quad, sx, sy, 0.08, '#ffe07d');
+    } else if (state.targetTiles.has(k)) {
+      fillQuad(quad, sx, sy, 0.08, `rgba(235, 64, 78, ${pulseAlpha})`);
+      strokeQuad(quad, sx, sy, 0.08, '#ff8f99');
+    }
+
+    // Enemy Intent Danger Highlight
+    if (state.showIntents && state.mode !== 'target') {
+      for (const eu of state.units) {
+        if (eu.team === 'enemy' && !eu.ko && !eu.crystallized && eu.intent && eu.intent.inRangeNow) {
+          const isHoveredEnemy = state.hoverTile.x === eu.x && state.hoverTile.y === eu.y;
+          const aoeSet = computeAoeTiles(eu.intent.targetX, eu.intent.targetY, eu.intent.aoe);
+          if (aoeSet.has(k)) {
+            fillQuad(quad, sx, sy, 0.12, isHoveredEnemy ? 'rgba(255, 65, 85, 0.38)' : 'rgba(255, 65, 85, 0.15)');
+            if (isHoveredEnemy) strokeQuad(quad, sx, sy, 0.12, '#ff6b78');
+          }
+        }
+      }
+    }
+
+    if (state.activeUnit && state.activeUnit.x === x && state.activeUnit.y === y) {
+      strokeQuad(quad, sx, sy, 0.08, '#ffe46b');
+    }
+
+    if (state.hoverTile.x === x && state.hoverTile.y === y) {
+      const bob = Math.round(Math.sin(state.tick * 0.16)) * 0.5;
+      strokeQuad(quad, sx, sy, 0, '#ffffff', bob);
+    }
+  }
+
+  function drawProp(prop) {
+    if (prop.collected) return;
+    const tile = getTile(prop.x, prop.y);
+    const h = tile ? tile.height : 0;
+    const { sx, sy } = tileToScreen(prop.x, prop.y, h);
+    const sprite = (window.DioramaAssets && window.DioramaAssets.getDioramaProp(prop.kind)) || getPropSprite(prop.kind);
+    if (!sprite) return;
+
+    const scale = sprite.pixelScale || 2;
+    const w = sprite.width * scale;
+    const sh = sprite.height * scale;
+    const footY = sprite.footY || sprite.height;
+
+    // Grounded contact shadow (wider for tall custom props)
+    const shadowRx = w > 36 ? 13 : 9;
+    const shadowRy = w > 36 ? 5 : 4;
+    ctx.fillStyle = 'rgba(0,0,0,0.44)';
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + 1, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    let yFloat = 0;
+    if (prop.kind === 'crystal') {
+      yFloat = Math.round(Math.sin(state.tick * 0.08 + prop.x) * 3) - 6;
+      ctx.fillStyle = 'rgba(105, 226, 255, 0.2)';
+      ctx.beginPath();
+      ctx.arc(sx, sy - 10 + yFloat, 13, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (prop.kind === 'torch') {
+      const r = 14 + Math.sin(state.tick * 0.25 + prop.x) * 3;
+      ctx.fillStyle = 'rgba(255, 160, 50, 0.2)';
+      ctx.beginPath();
+      ctx.arc(sx, sy - 16, r, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (prop.kind === 'chest' && state.tick % 40 < 12) {
+      ctx.fillStyle = '#fff9bd';
+      ctx.fillRect(Math.round(sx + 4), Math.round(sy - 14), 3, 3);
+    }
+
+    const smoothProp = !!(sprite.pixelScale && sprite.pixelScale < 1);
+    if (smoothProp) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
+    if (prop.kind === 'tree' || prop.kind === 'pineCluster') {
+      // Gentle wind-sway horizontal skew anchored at the base (footY)
+      const sway = Math.sin(state.tick * 0.035 + prop.x * 1.3 + prop.y) * 0.032;
+      ctx.save();
+      ctx.translate(Math.round(sx), Math.round(sy + 2));
+      ctx.transform(1, 0, sway, 1, 0, 0);
+      ctx.drawImage(sprite, Math.round(-w / 2), Math.round(-footY * scale + yFloat), w, sh);
+      ctx.restore();
+    } else {
+      ctx.drawImage(sprite, Math.round(sx - w / 2), Math.round(sy - footY * scale + 2 + yFloat), w, sh);
+    }
+    if (smoothProp) ctx.imageSmoothingEnabled = false;
+
+    // Living diorama micro-FX: rising embers on torch/lanternPost & glint shimmer on ice/crystal
+    if (prop.kind === 'torch' || prop.kind === 'lanternPost') {
+      for (let ei = 0; ei < 2; ei++) {
+        const phase = (state.tick * 0.35 + prop.x * 9 + prop.y * 5 + ei * 11) % 18;
+        const ex = sx + Math.sin(phase * 0.45 + ei * 2) * 3.5;
+        const ey = sy - 16 - phase * 0.85;
+        ctx.fillStyle = phase < 9 ? '#ffe875' : '#ff7b33';
+        ctx.globalAlpha = Math.max(0.15, 1 - phase / 18);
+        ctx.fillRect(Math.round(ex), Math.round(ey), 2, 2);
+      }
+      ctx.globalAlpha = 1;
+    } else if (prop.kind === 'icepillar' || prop.kind === 'frozenWaterfall' || prop.kind === 'crystal') {
+      const glintCycle = (state.tick + prop.x * 19 + prop.y * 31) % 92;
+      if (glintCycle < 14) {
+        const gx = Math.round(sx - 3 + ((prop.x + prop.y) % 5));
+        const gy = Math.round(sy - Math.min(26, sh * 0.55) + yFloat);
+        ctx.fillStyle = glintCycle < 7 ? '#ffffff' : '#9ef6ff';
+        ctx.fillRect(gx - 2, gy, 5, 1);
+        ctx.fillRect(gx, gy - 2, 1, 5);
+      }
+    }
+  }
+
+  function fillQuad(quad, cx, cy, inset, fill) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const px = quad[i].sx + (cx - quad[i].sx) * inset;
+      const py = quad[i].sy + (cy - quad[i].sy) * inset;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function strokeQuad(quad, cx, cy, inset, stroke, yOff = 0) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const px = quad[i].sx + (cx - quad[i].sx) * inset;
+      const py = quad[i].sy + (cy - quad[i].sy) * inset + yOff;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function fillDiamond(sx, sy, hw, hh, fill) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh);
+    ctx.lineTo(sx + hw, sy);
+    ctx.lineTo(sx, sy + hh);
+    ctx.lineTo(sx - hw, sy);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function strokeDiamond(sx, sy, hw, hh, stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - hh);
+    ctx.lineTo(sx + hw, sy);
+    ctx.lineTo(sx, sy + hh);
+    ctx.lineTo(sx - hw, sy);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  function drawUnit(u) {
+    if (u.crystallized) return;
+    const tile = getTile(Math.round(u.drawX), Math.round(u.drawY)) || getTile(u.x, u.y);
+    const h = tile ? tile.height : 0;
+    const { sx, sy } = tileToScreen(u.drawX, u.drawY, h);
+
+    const jumpZ = u.jumpZ || 0;
+    const shadowScale = Math.max(0.55, 1 - jumpZ * 0.022);
+    const uLight = getTileLight(Math.round(u.drawX), Math.round(u.drawY));
+    const shOffX = uLight.total > 0 ? uLight.dirX * 5 : 0;
+    const shOffY = uLight.total > 0 ? uLight.dirY * 2.5 : 0;
+
+    // Directional grounded contact shadow cast away from nearest brazier/crystal
+    ctx.fillStyle = uLight.total > 0 ? 'rgba(4, 8, 18, 0.52)' : 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(sx + shOffX, sy + 2 + shOffY, (10 + (uLight.total > 0 ? 1.5 : 0)) * shadowScale, 4.5 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Warm golden hearth-rim glow when standing in a HEARTH LIT light zone
+    if (!u.ko && uLight.warm > 0) {
+      ctx.fillStyle = 'rgba(255, 192, 92, 0.16)';
+      ctx.beginPath();
+      ctx.ellipse(sx, sy - 12 - jumpZ, 12, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Spinning Nordic rune ring under caster's boots during magic/summon casts
+    if (!u.ko && (u.castRingTimer || 0) > 0) {
+      const ringAlpha = Math.min(0.85, (u.castRingTimer / 24) * 0.9);
+      const ringColor = u.castRingColor || '#7ce8ff';
+      ctx.save();
+      ctx.globalAlpha = ringAlpha;
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 1, 15, 6.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const rotBase = state.tick * 0.22;
+      ctx.fillStyle = '#ffffff';
+      for (let ri = 0; ri < 4; ri++) {
+        const ang = rotBase + (ri * Math.PI) / 2;
+        ctx.fillRect(Math.round(sx + Math.cos(ang) * 14 - 1), Math.round(sy + 1 + Math.sin(ang) * 6 - 1), 2, 2);
+      }
+      ctx.restore();
+    }
+
+    const screenDir = (u.facing - state.rot + 4) % 4;
+    let pose;
+    let flipX = false;
+
+    if (u.ko) {
+      pose = 'ko';
+    } else if (u.pose === 'attack') {
+      pose = 'attack';
+      flipX = screenDir === 2 || screenDir === 3;
+    } else {
+      const frame = Math.floor(state.tick / 22) % 2;
+      if (screenDir === 0 || screenDir === 3) {
+        pose = 'back0';
+        flipX = screenDir === 0;
+      } else {
+        pose = frame === 0 ? 'front0' : 'front1';
+        flipX = screenDir === 2;
+      }
+    }
+
+    // Reactive 1px silhouette outline (target crimson / active gold / hovered cyan)
+    let outlineColor = null;
+    if (!u.ko) {
+      if (state.mode === 'target' && state.aoeTiles.has(tileKey(u.x, u.y)) && u.team === 'enemy') {
+        outlineColor = '#ff4d6d';
+      } else if (u === state.activeUnit) {
+        outlineColor = '#ffe27a';
+      } else if (state.hoverTile.x === u.x && state.hoverTile.y === u.y) {
+        outlineColor = '#66e6ff';
+      }
+    }
+
+    const sprite =
+      outlineColor && window.Sprites && typeof window.Sprites.getOutlinedSprite === 'function'
+        ? window.Sprites.getOutlinedSprite(u.job, pose, flipX, outlineColor)
+        : getSprite(u.job, pose, flipX);
+    const sc = sprite.pixelScale || 2;
+    const sw = sprite.width * sc;
+    const sh = sprite.height * sc;
+    const footY = sprite.footY || sprite.height;
+    const headY = sprite.headY || 0;
+
+    // Subtle idle floating bob for spectral / caster / spirit units
+    const isFloatingUnit =
+      !u.ko &&
+      (u.isFamiliar || u.job === 'ashwraith' || u.job === 'darkmage' || u.job === 'cairncaller');
+    const floatBob = isFloatingUnit ? Math.sin(state.tick * 0.08 + u.x * 1.7 + u.y) * 1.8 : 0;
+
+    const drawPosX = Math.round(sx - sw / 2 + (u.lungeX || 0) + (u.recoilX || 0));
+    const drawPosY = Math.round(sy - footY * sc + 3 + (u.lungeY || 0) + (u.recoilY || 0) - jumpZ - (u.castLift || 0) - floatBob);
+
+    const smoothUnit = !!(sprite.pixelScale && sprite.pixelScale < 1);
+    if (smoothUnit) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    }
+    if ((u.hitFlashFrames || 0) > 0 && window.Sprites && typeof window.Sprites.getHitFlashSprite === 'function') {
+      const flashSprite = window.Sprites.getHitFlashSprite(u.job, pose, flipX);
+      ctx.drawImage(flashSprite, drawPosX, drawPosY, sw, sh);
+    } else {
+      if (u.flashTimer > 0 && u.flashTimer % 4 < 2) ctx.globalAlpha = 0.45;
+      ctx.drawImage(sprite, drawPosX, drawPosY, sw, sh);
+      ctx.globalAlpha = 1;
+    }
+    if (smoothUnit) ctx.imageSmoothingEnabled = false;
+
+    // Facing chevron
+    if (!u.ko && (u === state.activeUnit || (state.hoverTile.x === u.x && state.hoverTile.y === u.y))) {
+      const offsets = [
+        { dx: 11, dy: -6 },
+        { dx: 11, dy: 6 },
+        { dx: -11, dy: 6 },
+        { dx: -11, dy: -6 },
+      ];
+      const off = offsets[screenDir];
+      ctx.fillStyle = u.team === 'player' ? '#63b8ff' : '#ff6b78';
+      ctx.fillRect(Math.round(sx + off.dx - 2), Math.round(sy + off.dy - 2), 4, 4);
+    }
+
+    // Overhead HP & Block Bar positioned cleanly relative to actual head height
+    const headTop = drawPosY + headY * sc;
+    if (!u.ko) {
+      const barW = 22;
+      const bx = Math.round(sx - barW / 2);
+      const by = Math.round(headTop - 7);
+      ctx.fillStyle = '#0b0e1a';
+      ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
+      ctx.fillStyle = u.team === 'player' ? '#49d17c' : '#ff5964';
+      const fillW = Math.max(1, Math.round((u.hp / u.maxHp) * barW));
+      ctx.fillRect(bx, by, fillW, 3);
+
+      if (u.parry > 0) {
+        ctx.fillStyle = '#a8f0ff';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(`⚔${u.parry}`, bx + barW + 3, by + 4);
+      } else if (u.block > 0) {
+        ctx.fillStyle = '#7be0ff';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(`🛡${u.block}`, bx + barW + 3, by + 4);
+      }
+
+      if (u === state.activeUnit) {
+        const bob = Math.round(Math.sin(state.tick * 0.2) * 2);
+        ctx.fillStyle = '#ffe45e';
+        ctx.fillRect(Math.round(sx - 3), by - 7 + bob, 6, 3);
+        ctx.fillRect(Math.round(sx - 2), by - 4 + bob, 4, 2);
+      } else if (state.showIntents && u.team === 'enemy' && u.intent && u.intent.inRangeNow) {
+        const bob = Math.round(Math.sin(state.tick * 0.18 + u.x) * 2);
+        ctx.fillStyle = '#ff5964';
+        ctx.fillRect(Math.round(sx - 1), by - 10 + bob, 3, 6);
+        ctx.fillStyle = '#ffe680';
+        ctx.fillRect(Math.round(sx - 1), by - 3 + bob, 3, 2);
+      }
+    } else {
+      ctx.fillStyle = '#ff6b78';
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${Math.ceil(u.koTimer)}`, Math.round(sx), Math.round(headTop - 4));
+    }
+  }
+
+  function drawParabolicArc(x0, y0, x1, y1, color) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.lineDashOffset = -(state.tick * 0.3);
+    const mx = (x0 + x1) / 2;
+    const my = Math.min(y0, y1) - 28 - Math.hypot(x1 - x0, y1 - y0) * 0.12;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(mx, my, x1, y1);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x1 - 3), Math.round(y1 - 3), 6, 6);
+    ctx.restore();
+  }
+
+  function renderFrame() {
+    try {
+      if (!Number.isFinite(vfx3d.hitStopFrames) || vfx3d.hitStopFrames > 15) {
+        vfx3d.hitStopFrames = 0;
+      }
+      if (vfx3d.hitStopFrames > 0) {
+        vfx3d.hitStopFrames--;
+        try {
+          vfx3d.render();
+        } catch (vfxErr) {
+          console.error('[CAIRNBOUND vfx3d.render recovery]', vfxErr);
+        }
+        return;
+      }
+
+      state.tick++;
+      if (state.tick % 30 === 1) resizeCanvases();
+
+    // Smooth FFT-style diorama camera rotation easing
+    const rotDiff = state.rotTargetAngle - state.rotAngle;
+    if (Math.abs(rotDiff) < 0.003) {
+      state.rotAngle = state.rotTargetAngle;
+    } else {
+      state.rotAngle += rotDiff * 0.2;
+    }
+
+    ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+
+    const skyTop = state.stage ? state.stage.skyTop : '#162038';
+    const skyBot = state.stage ? state.stage.skyBot : '#2b4066';
+    const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    grad.addColorStop(0, skyTop);
+    grad.addColorStop(1, skyBot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Layered Nordic alpine mountain ridge silhouettes (biome-tinted parallax)
+    const rotShift = ((state.rotAngle / (Math.PI / 2)) % 4) * 18;
+    const farPeaks = [
+      [-40, 218], [28, 152], [86, 178], [156, 118], [224, 166],
+      [298, 108], [362, 158], [434, 114], [504, 162], [574, 126], [680, 212],
+    ];
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-40, CANVAS_H);
+    for (const [px, py] of farPeaks) ctx.lineTo(px - rotShift * 0.45, py);
+    ctx.lineTo(CANVAS_W + 40, CANVAS_H);
+    ctx.closePath();
+    const farGrad = ctx.createLinearGradient(0, 105, 0, 275);
+    farGrad.addColorStop(0, 'rgba(12, 18, 34, 0.36)');
+    farGrad.addColorStop(1, 'rgba(10, 16, 30, 0.12)');
+    ctx.fillStyle = farGrad;
+    ctx.fill();
+
+    // Subtle snow-glint crest on distant ridge
+    ctx.strokeStyle = 'rgba(210, 236, 255, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < farPeaks.length; i++) {
+      const [px, py] = farPeaks[i];
+      if (i === 0) ctx.moveTo(px - rotShift * 0.45, py);
+      else ctx.lineTo(px - rotShift * 0.45, py);
+    }
+    ctx.stroke();
+
+    // Closer jagged alpine ridge band
+    const nearPeaks = [
+      [-40, 254], [44, 194], [114, 224], [188, 172], [256, 214],
+      [338, 168], [412, 216], [486, 176], [556, 218], [624, 188], [690, 250],
+    ];
+    ctx.beginPath();
+    ctx.moveTo(-40, CANVAS_H);
+    for (const [px, py] of nearPeaks) ctx.lineTo(px - rotShift * 0.85, py);
+    ctx.lineTo(CANVAS_W + 40, CANVAS_H);
+    ctx.closePath();
+    const nearGrad = ctx.createLinearGradient(0, 165, 0, 300);
+    nearGrad.addColorStop(0, 'rgba(8, 13, 26, 0.48)');
+    nearGrad.addColorStop(1, 'rgba(8, 13, 26, 0.18)');
+    ctx.fillStyle = nearGrad;
+    ctx.fill();
+
+    // Soft atmospheric horizon mist separating ridges from floating battlefield
+    const mistGrad = ctx.createLinearGradient(0, 195, 0, 315);
+    mistGrad.addColorStop(0, 'rgba(186, 224, 255, 0)');
+    mistGrad.addColorStop(0.55, 'rgba(186, 224, 255, 0.08)');
+    mistGrad.addColorStop(1, 'rgba(186, 224, 255, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(0, 195, CANVAS_W, 120);
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    for (const m of motes) {
+      m.y -= m.speed;
+      m.x += Math.sin(state.tick * 0.02 + m.phase) * 0.14;
+      if (m.y < 0) m.y = CANVAS_H;
+      ctx.fillRect(Math.round(m.x), Math.round(m.y), 2, 2);
+    }
+
+    if (!state.stage) {
+      try {
+        vfx3d.render();
+      } catch (vfxErr) {
+        console.error('[CAIRNBOUND vfx3d.render recovery]', vfxErr);
+      }
+      return;
+    }
+
+    // Smooth cinematic zoom easing back toward 1.0
+    if (Math.abs((state.cineZoom || 1) - 1) < 0.002) {
+      state.cineZoom = 1;
+    } else {
+      state.cineZoom += (1 - state.cineZoom) * 0.08;
+    }
+    const effZoom = state.cam.zoom * (state.cineZoom || 1);
+
+    ctx.save();
+    ctx.translate(CANVAS_W / 2 + state.cam.panX, CANVAS_H / 2 + state.cam.panY);
+    ctx.scale(effZoom, effZoom);
+    ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
+    if (vfx3d.setCamera) vfx3d.setCamera({ ...state.cam, zoom: effZoom });
+    if (state.shakeTimer > 0) {
+      state.shakeTimer--;
+      ctx.translate(
+        Math.round((Math.random() - 0.5) * 5),
+        Math.round((Math.random() - 0.5) * 4)
+      );
+    }
+
+    const drawList = [];
+    for (let y = 0; y < GRID_N; y++) {
+      for (let x = 0; x < GRID_N; x++) {
+        const { rx, ry } = toView(x, y);
+        drawList.push({ x, y, depth: rx + ry });
+      }
+    }
+    drawList.sort((a, b) => a.depth - b.depth);
+
+    const unitsByCell = new Map();
+    for (const u of state.units) {
+      if (u.crystallized) continue;
+      if (u.flashTimer > 0) u.flashTimer--;
+      if (u.hitFlashFrames > 0) u.hitFlashFrames--;
+      if (u.castRingTimer > 0) u.castRingTimer--;
+      if (u.recoilX) u.recoilX = Math.abs(u.recoilX) < 0.15 ? 0 : u.recoilX * 0.72;
+      if (u.recoilY) u.recoilY = Math.abs(u.recoilY) < 0.15 ? 0 : u.recoilY * 0.72;
+      if (u.lungeX) u.lungeX = Math.abs(u.lungeX) < 0.15 ? 0 : u.lungeX * 0.8;
+      if (u.lungeY) u.lungeY = Math.abs(u.lungeY) < 0.15 ? 0 : u.lungeY * 0.8;
+      if (u.castLift) u.castLift = Math.abs(u.castLift) < 0.15 ? 0 : u.castLift * 0.82;
+      const k = tileKey(Math.round(u.drawX), Math.round(u.drawY));
+      if (!unitsByCell.has(k)) unitsByCell.set(k, []);
+      unitsByCell.get(k).push(u);
+    }
+
+    // Subtle carved rocky floating diorama underside beneath the island
+    const b0 = tileToScreen(-0.5, -0.5, 0);
+    const b1 = tileToScreen(GRID_N - 0.5, -0.5, 0);
+    const b2 = tileToScreen(GRID_N - 0.5, GRID_N - 0.5, 0);
+    const b3 = tileToScreen(-0.5, GRID_N - 0.5, 0);
+    const bCenter = tileToScreen((GRID_N - 1) / 2, (GRID_N - 1) / 2, 0);
+    const bEdges = [
+      { a: b0, b: b1, my: (b0.sy + b1.sy) * 0.5 },
+      { a: b1, b: b2, my: (b1.sy + b2.sy) * 0.5 },
+      { a: b2, b: b3, my: (b2.sy + b3.sy) * 0.5 },
+      { a: b3, b: b0, my: (b3.sy + b0.sy) * 0.5 },
+    ].sort((e1, e2) => e2.my - e1.my);
+    const uGrad = ctx.createLinearGradient(0, bCenter.sy + 40, 0, bCenter.sy + 145);
+    uGrad.addColorStop(0, 'rgba(18, 24, 42, 0.72)');
+    uGrad.addColorStop(1, 'rgba(6, 10, 20, 0.0)');
+    ctx.fillStyle = uGrad;
+    for (let bi = 0; bi < 2; bi++) {
+      const be = bEdges[bi];
+      ctx.beginPath();
+      ctx.moveTo(be.a.sx, be.a.sy + 12);
+      ctx.lineTo(be.b.sx, be.b.sy + 12);
+      ctx.lineTo(bCenter.sx, bCenter.sy + 135);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    for (const cell of drawList) {
+      drawIsoTile(cell.x, cell.y, state.grid[cell.y][cell.x]);
+      const prop = getPropAt(cell.x, cell.y);
+      if (prop) drawProp(prop);
+      const cellUnits = unitsByCell.get(tileKey(cell.x, cell.y));
+      if (cellUnits) {
+        for (const u of cellUnits) drawUnit(u);
+      }
+    }
+
+    // Sync Dynamic Prop Lights (torch/lanternPost/crystal/runeMonolith) & Live Unit Auras
+    if (vfx3d.setLights) {
+      const lights = [];
+      for (const prop of state.props) {
+        if (prop.collected) continue;
+        const isWarm = prop.kind === 'torch' || prop.kind === 'lanternPost';
+        const isCool = prop.kind === 'crystal' || prop.kind === 'runeMonolith';
+        if (!isWarm && !isCool) continue;
+        const ptile = getTile(prop.x, prop.y);
+        const pt = tileToScreen(prop.x, prop.y, ptile ? ptile.height : 0);
+        lights.push({ x: pt.sx, y: pt.sy - 10, kind: isWarm ? 'torch' : 'crystal', radius: isWarm ? 40 : 36 });
+      }
+      vfx3d.setLights(lights);
+    }
+    if (vfx3d.setAuras) {
+      const auras = [];
+      for (const u of state.units) {
+        if (u.ko || u.crystallized) continue;
+        if (u.isFamiliar || (u.boss && u.phase2Triggered)) {
+          const utile = getTile(Math.round(u.drawX), Math.round(u.drawY)) || getTile(u.x, u.y);
+          const pt = tileToScreen(u.drawX, u.drawY, utile ? utile.height : 0);
+          auras.push({
+            x: pt.sx,
+            y: pt.sy - 12 - (u.jumpZ || 0),
+            kind: u.isFamiliar ? 'familiar' : 'boss',
+            color: u.isFamiliar ? '#00f0ff' : '#ff2e97',
+          });
+        }
+      }
+      vfx3d.setAuras(auras);
+    }
+
+    const telegraphMap = new Map();
+    if (state.showIntents && state.mode !== 'target') {
+      for (const eu of state.units) {
+        if (eu.team !== 'enemy' || eu.ko || eu.crystallized || !eu.intent || !eu.intent.inRangeNow) continue;
+        const isHovered = state.hoverTile.x === eu.x && state.hoverTile.y === eu.y;
+        const ah = getTile(eu.x, eu.y)?.height || 0;
+        const th = getTile(eu.intent.targetX, eu.intent.targetY)?.height || 0;
+        const p0 = tileToScreen(eu.x, eu.y, ah);
+        const p1 = tileToScreen(eu.intent.targetX, eu.intent.targetY, th);
+        drawParabolicArc(p0.sx, p0.sy - 18, p1.sx, p1.sy - 8, isHovered ? '#ff5964' : 'rgba(255, 95, 110, 0.45)');
+
+        if (eu.boss || (eu.intent.aoe || 0) >= 1) {
+          const aoeCells = computeAoeTiles(eu.intent.targetX, eu.intent.targetY, eu.intent.aoe || 0);
+          const rankVal = (eu.intent.aoe || 0) >= 1 ? 2 : 1;
+          for (const tk of aoeCells) {
+            const [cx, cy] = tk.split(',').map(Number);
+            const tile = getTile(cx, cy);
+            if (!tile) continue;
+            const pt = tileToScreen(cx, cy, tile.height);
+            const prev = telegraphMap.get(tk);
+            if (!prev || eu.boss || rankVal > prev.rank) {
+              telegraphMap.set(tk, { x: pt.sx, y: pt.sy, isBoss: !!eu.boss || !!prev?.isBoss, rank: Math.max(rankVal, prev?.rank || 1) });
+            }
+          }
+        }
+      }
+    }
+    if (vfx3d.setTelegraphs) vfx3d.setTelegraphs(Array.from(telegraphMap.values()));
+
+    if (state.mode === 'target' && state.activeUnit && state.pendingAction) {
+      const k = tileKey(state.hoverTile.x, state.hoverTile.y);
+      if (state.targetTiles.has(k)) {
+        const u = state.activeUnit;
+        const spec = getActionSpec(u, state.pendingAction);
+        const ah = getTile(u.x, u.y)?.height || 0;
+        const th = getTile(state.hoverTile.x, state.hoverTile.y)?.height || 0;
+        const p0 = tileToScreen(u.x, u.y, ah);
+        const p1 = tileToScreen(state.hoverTile.x, state.hoverTile.y, th);
+        const arcColor =
+          ['heal', 'block', 'buff', 'itemHeal', 'revive'].includes(spec.type)
+            ? '#6eff9b'
+            : spec.type === 'mag'
+            ? '#6ec8ff'
+            : '#ffe45e';
+        drawParabolicArc(p0.sx, p0.sy - 18, p1.sx, p1.sy - 8, arcColor);
+
+        const hoveredUnit = getUnitAt(state.hoverTile.x, state.hoverTile.y, spec.type === 'revive');
+        if (hoveredUnit) {
+          const prev = previewActionOnUnit(u, hoveredUnit, spec);
+          const badgeText = prev.tags.includes('LETHAL') ? 'LETHAL!' : prev.tags[0] || `${prev.hit}%`;
+          ctx.font = 'bold 10px monospace';
+          ctx.textAlign = 'center';
+          const tw = ctx.measureText(badgeText).width + 8;
+          ctx.fillStyle = 'rgba(10, 14, 28, 0.9)';
+          ctx.fillRect(Math.round(p1.sx - tw / 2), Math.round(p1.sy - 52), tw, 13);
+          ctx.fillStyle = prev.tags.includes('LETHAL') ? '#ff6b78' : arcColor;
+          ctx.fillText(badgeText, Math.round(p1.sx), Math.round(p1.sy - 42));
+        }
+      }
+    }
+
+    for (let i = state.projectiles.length - 1; i >= 0; i--) {
+      const p = state.projectiles[i];
+      p.t += p.speed;
+      if (p.t >= 1) {
+        state.projectiles.splice(i, 1);
+        continue;
+      }
+      const px = p.x0 + (p.x1 - p.x0) * p.t;
+      const py = p.y0 + (p.y1 - p.y0) * p.t - Math.sin(p.t * Math.PI) * 24;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(Math.round(px - 2), Math.round(py - 2), 4, 4);
+    }
+
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx;
+      pt.y += pt.vy;
+      pt.life--;
+      if (pt.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      ctx.globalAlpha = Math.min(1, pt.life / 12);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pop = state.popups[i];
+      pop.y += pop.vy;
+      pop.vy *= 0.94;
+      pop.life--;
+      if (pop.life <= 0) {
+        state.popups.splice(i, 1);
+        continue;
+      }
+      ctx.globalAlpha = Math.min(1, pop.life / 10);
+      ctx.fillStyle = '#090c17';
+      ctx.fillText(pop.text, Math.round(pop.x + 1), Math.round(pop.y + 1));
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, Math.round(pop.x), Math.round(pop.y));
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+    try {
+      vfx3d.render();
+    } catch (vfxErr) {
+      console.error('[CAIRNBOUND vfx3d.render recovery]', vfxErr);
+    }
+    } catch (frameErr) {
+      console.error('[CAIRNBOUND renderFrame recovery]', frameErr);
+      try {
+        ctx.restore();
+      } catch (_) {}
+    } finally {
+      requestAnimationFrame(renderFrame);
+    }
+  }
+
+  // ---------- Roguelike Run Map & Post-Battle Card Draft ----------
+
+  function startNewRun(opts = {}) {
+    const isDaily = !!opts.isDaily;
+    const dailyInfo = isDaily ? MetaSystem.getDailyChallengeInfo() : null;
+    const seed = isDaily ? dailyInfo.seed : `RUN-${Date.now().toString(36).toUpperCase()}`;
+    const mutator = isDaily ? dailyInfo.mutator.id : null;
+    const ascension = isDaily ? 1 : Number(opts.ascension || 0);
+
+    campaign = createDefaultCampaign({ seed, isDaily, mutator, ascension, baseEnergy: 2, isRun: true });
+    campaign.runActive = true;
+    campaign.runNode = 0;
+    campaign.openingBoonPicked = false;
+    campaign.openingBoonSummary = '';
+    campaign.altarRelicUsed = false;
+    state.rng = MetaSystem.createRng(seed);
+    state.shrineUpgradedNode = false;
+    MetaSystem.saveActiveRun(campaign);
+    refreshHubUI();
+    dom.titleOverlay.classList.add('hidden');
+    openRunMap();
+    openOpeningBoonModal();
+  }
+
+  function resumeSavedRun() {
+    const saved = MetaSystem.loadActiveRun();
+    if (!saved || !saved.runActive) return;
+    campaign = saved;
+    state.rng = MetaSystem.createRng(campaign.seed || 'RESUME');
+    state.shrineUpgradedNode = false;
+    dom.titleOverlay.classList.add('hidden');
+    openRunMap();
+    if (campaign.runNode === 0 && campaign.openingBoonPicked === false) {
+      openOpeningBoonModal();
+    }
+  }
+
+  function openOpeningBoonModal() {
+    if (!dom.boonOverlay || !dom.boonChoicesRow) return;
+    SFX.relicUnlock();
+    const boons = [
+      {
+        id: 'starterRelic',
+        icon: '◈',
+        color: '#00f0ff',
+        name: 'Starter Run Relic',
+        desc: 'Draft 1 of 3 Run-Breaking Relics right now to define your squad’s engine from Turn 1.',
+      },
+      {
+        id: 'warChest',
+        icon: '⚒',
+        color: '#ffe45e',
+        name: '+120 Hacksilver & 2 Card Upgrades',
+        desc: 'Claim 120 Hacksilver and immediately forge 2 starter cards (+) across your warband.',
+      },
+      {
+        id: 'crossPrism',
+        icon: '✦',
+        color: '#d946ff',
+        name: 'Free Cross-Job Prism + 40 Renown',
+        desc: 'Every hero gains +40 Renown and attunes a complementary Cross-Job Prism to expand draft pools immediately.',
+      },
+    ];
+
+    dom.boonChoicesRow.innerHTML = boons
+      .map(
+        (b) => `
+        <button class="relic-card" data-boon="${b.id}" style="--neon-c:${b.color};">
+          <div class="relic-icon">${b.icon}</div>
+          <strong>${escapeHtml(b.name)}</strong>
+          <span>${escapeHtml(b.desc)}</span>
+        </button>`
+      )
+      .join('');
+
+    dom.boonChoicesRow.querySelectorAll('.relic-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pick = btn.dataset.boon;
+        campaign.openingBoonPicked = true;
+        dom.boonOverlay.classList.add('hidden');
+
+        if (pick === 'starterRelic') {
+          campaign.openingBoonSummary = 'Opening Boon: Starter Run Relic claimed!';
+          MetaSystem.saveActiveRun(campaign);
+          openRelicDraftModal({ advanceNode: false });
+          return;
+        }
+
+        if (pick === 'warChest') {
+          campaign.gil += 120;
+          const upgradedNames = [];
+          for (const h of campaign.roster) {
+            if (upgradedNames.length >= 2) break;
+            const c = h.deck.find((x) => !x.upgraded);
+            if (c) {
+              c.upgraded = true;
+              const resolved = resolveCard(c);
+              upgradedNames.push(`${h.name}: ${resolved ? resolved.displayName : c.cardId + '+'}`);
+            }
+          }
+          campaign.openingBoonSummary = `Opening Boon: +120 Hacksilver & Forged ${upgradedNames.join(', ')}`;
+          SFX.victory();
+        } else if (pick === 'crossPrism') {
+          const preferredPairs = {
+            knight: ['whitemage', 'samurai', 'monk', 'blackmage'],
+            archer: ['ninja', 'blackmage', 'chemist', 'knight'],
+            blackmage: ['timemage', 'whitemage', 'chemist', 'archer'],
+            whitemage: ['knight', 'timemage', 'chemist', 'blackmage'],
+          };
+          const unlockedIds = Object.keys(JOBS).filter((id) => isJobUnlocked(id));
+          const attuned = [];
+          for (const h of campaign.roster) {
+            h.jp += 40;
+            if (!h.crossJob) {
+              const prefs = (preferredPairs[h.job] || []).filter((id) => id !== h.job && isJobUnlocked(id));
+              const fallback = unlockedIds.filter((id) => id !== h.job);
+              const chosen = prefs[0] || fallback[0] || null;
+              if (chosen) {
+                h.crossJob = chosen;
+                attuned.push(`${h.name}→${JOBS[chosen].name}`);
+              }
+            }
+          }
+          campaign.openingBoonSummary = `Opening Boon: +40 Renown to all heroes & Cross-Job Prisms (${attuned.join(', ')})`;
+          SFX.victory();
+        }
+
+        MetaSystem.saveActiveRun(campaign);
+        openRunMap();
+      });
+    });
+
+    dom.boonOverlay.classList.remove('hidden');
+  }
+
+  function openRunMap() {
+    dom.runOverlay.classList.remove('hidden');
+
+    // 2 EN → 3 EN Act II Awakening once Node 2 (Shrine) is reached/cleared!
+    let awakenedNow = false;
+    if (campaign.runNode >= 2 && (campaign.baseEnergy || 2) < 3) {
+      campaign.baseEnergy = 3;
+      awakenedNow = true;
+    }
+
+    const node = RUN_NODES[campaign.runNode];
+    const modeLabel = campaign.isDaily
+      ? `Daily ${campaign.seed} (${MetaSystem.DAILY_MUTATORS.find((m) => m.id === campaign.mutator)?.name || 'Mutator'})`
+      : `Ascension ${campaign.ascension || 0}`;
+    dom.runSummary.textContent = `Hacksilver: ${campaign.gil} • Node ${Math.min(RUN_NODES.length, campaign.runNode + 1)}/${RUN_NODES.length} • ${campaign.baseEnergy || 2} EN • ${modeLabel}`;
+
+    if (node) {
+      MetaSystem.saveActiveRun(campaign);
+      refreshHubUI();
+    }
+
+    dom.runTrack.innerHTML = RUN_NODES.map(
+      (n, idx) => `
+      <div class="run-node ${idx === campaign.runNode ? 'current' : ''} ${idx < campaign.runNode ? 'done' : ''}">
+        <strong>${idx + 1}. ${escapeHtml(n.title)}</strong>
+        <div>${n.kind.toUpperCase()}</div>
+        <div style="color:var(--fft-muted);margin-top:3px;">${escapeHtml(n.desc)}</div>
+      </div>`
+    ).join('');
+
+    if (!node) {
+      meta.runsCleared = (meta.runsCleared || 0) + 1;
+      meta.maxAscension = Math.min(5, Math.max(meta.maxAscension || 0, (campaign.ascension || 0) + 1));
+      if (campaign.isDaily) {
+        meta.bestDaily = MetaSystem.getTodaySeed();
+      }
+      recordRunHistory(true);
+      MetaSystem.saveMeta(meta);
+      MetaSystem.clearActiveRun();
+      refreshHubUI();
+
+      dom.runNodePanel.innerHTML = `
+        <h3 style="color:var(--fft-accent);margin-top:0;">✦ SOLSTICE BROKEN ✦</h3>
+        <p>You ascended Mount Varde with ${campaign.gil} Hacksilver! (${modeLabel} • Max Ascension Unlocked: ASC ${meta.maxAscension})</p>
+        <div class="underpeak-epilogue">
+          <strong>◈ AS ABOVE, AS BELOW — THE UNDERPEAK STIRS</strong>
+          <p>As the Sun Beacon flares atop Solstice Crown, a deep tremor answers beneath your boots. Breaking the Still Solstice also cracked the frost seal over <b>The Underpeak</b>—an inverted subterranean mountain of petrified roots, sunken kilns, and waking stone fiends. Next time, the cairns lead downward.</p>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:8px;">
+          <button id="btn-underpeak-continue" class="primary-btn underpeak-btn">▼ Descend into The Underpeak</button>
+          <button id="btn-run-finish" class="secondary-btn">Return to Ashwood Camp</button>
+        </div>
+      `;
+      document.getElementById('btn-underpeak-continue').addEventListener('click', () => {
+        dom.runOverlay.classList.add('hidden');
+        startUnderpeakDescent(true);
+      });
+      document.getElementById('btn-run-finish').addEventListener('click', () => {
+        campaign.runActive = false;
+        dom.runOverlay.classList.add('hidden');
+        dom.titleOverlay.classList.remove('hidden');
+    if (SFX.startMusic) SFX.startMusic('hub');
+        refreshHubUI();
+      });
+      return;
+    }
+
+    const awakenBanner = awakenedNow
+      ? '<div style="padding:7px 9px;margin-bottom:8px;background:rgba(62,96,178,0.45);border:1px solid #ffe45e;color:#ffe45e;font-weight:700;font-size:11px;">✦ RIDGE AWAKENING: Your warband reached the Upper Ridge! Base Energy permanently increased from 2 EN → 3 EN!</div>'
+      : '';
+
+    if (node.kind === 'branch' && Array.isArray(node.choices)) {
+      dom.runNodePanel.innerHTML = `
+        ${awakenBanner}
+        <h3 style="color:var(--fft-accent);margin-top:0;">◈ ${escapeHtml(node.title)} — Choose Your Route</h3>
+        <p style="margin-top:0;color:var(--fft-muted);">${escapeHtml(node.desc)}</p>
+        <div class="branch-grid">
+          ${node.choices
+            .map(
+              (ch, ci) => `
+            <button class="branch-card ${ch.kind === 'elite' ? 'branch-elite' : ch.kind === 'event' ? 'branch-event' : ''}" data-branch-idx="${ci}">
+              <strong>${escapeHtml(ch.title)}</strong>
+              <span>${escapeHtml(ch.desc)}</span>
+            </button>`
+            )
+            .join('')}
+        </div>
+      `;
+      dom.runNodePanel.querySelectorAll('.branch-card').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const pick = node.choices[Number(btn.dataset.branchIdx)];
+          if (!pick) return;
+          SFX.confirm();
+          if (pick.kind === 'battle' || pick.kind === 'elite' || pick.kind === 'boss') {
+            loadStage(pick.stageIndex, pick.kind === 'elite');
+          } else if (pick.kind === 'shrine') {
+            renderShrineNode();
+          } else if (pick.kind === 'shop') {
+            renderShopNode();
+          } else if (pick.kind === 'event') {
+            renderMysteryEventNode();
+          }
+        });
+      });
+    } else if (node.kind === 'battle' || node.kind === 'elite' || node.kind === 'boss') {
+      const boonBanner =
+        campaign.runNode === 0 && campaign.openingBoonSummary
+          ? `<div style="padding:6px 9px;margin-bottom:8px;background:rgba(46,32,88,0.55);border:1px solid #d946ff;color:#f5b8ff;font-size:11px;font-weight:700;">✦ ${escapeHtml(campaign.openingBoonSummary)}</div>`
+          : '';
+      const relicChips =
+        campaign.runNode === 0 && (campaign.relics || []).length > 0
+          ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">${campaign.relics
+              .map((rid) => {
+                const r = MetaSystem.RUN_RELICS.find((x) => x.id === rid);
+                return r
+                  ? `<span class="relic-chip" style="--neon-c:${r.color};" title="${escapeHtml(r.desc)}">${r.icon} ${escapeHtml(r.name)}</span>`
+                  : '';
+              })
+              .join('')}</div>`
+          : '';
+
+      let altarHtml = '';
+      if (campaign.runNode === 0) {
+        const shards = meta.aetherShards || 0;
+        const canBuyRelic = shards >= 25 && !campaign.altarRelicUsed && (campaign.relics || []).length < MetaSystem.RUN_RELICS.length;
+        const relicBtnLabel = campaign.altarRelicUsed
+          ? '✓ Cairn Relic Claimed'
+          : (campaign.relics || []).length >= MetaSystem.RUN_RELICS.length
+          ? 'All Relics Owned'
+          : '◈ Extra Starting Relic (25◈)';
+        const altarUpgBtns = campaign.roster
+          .map((h) => {
+            const c = h.deck.find((x) => !x.upgraded);
+            if (!c) return '';
+            const r = resolveCard(c);
+            return `<button class="secondary-btn" data-altar-upg="${h.id}" ${shards < 20 ? 'disabled' : ''} style="font-size:11px;">⚒ ${escapeHtml(h.name)}: ${escapeHtml(r ? r.name : c.cardId)}+ (20◈)</button>`;
+          })
+          .join('');
+        altarHtml = `
+          <div style="margin-top:12px;padding:10px 12px;background:rgba(8,20,46,0.72);border:1px solid rgba(0,240,255,0.45);border-radius:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+              <strong style="color:#00f0ff;font-size:12px;">◈ OATHSTONE CAIRN — PRE-CLIMB OFFERINGS</strong>
+              <span style="color:#8bf7ff;font-size:11px;font-weight:700;">Bank: ${shards} ◈</span>
+            </div>
+            <div style="font-size:11px;color:var(--fft-muted);margin-bottom:8px;">Stack permanent Oathstones into immediate climb power before deploying:</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              <button id="btn-altar-relic" class="secondary-btn" ${canBuyRelic ? '' : 'disabled'} style="border-color:#00f0ff;color:#8bf7ff;font-size:11px;">${relicBtnLabel}</button>
+              ${altarUpgBtns}
+            </div>
+          </div>`;
+      }
+
+      dom.runNodePanel.innerHTML = `
+        ${awakenBanner}
+        ${boonBanner}
+        ${relicChips}
+        <h3 style="color:var(--fft-accent);margin-top:0;">${escapeHtml(node.title)}</h3>
+        <p>${escapeHtml(node.desc)}</p>
+        <button id="btn-enter-battle" class="primary-btn">Deploy Squad (${campaign.baseEnergy || 2} EN) →</button>
+        ${altarHtml}
+      `;
+      document.getElementById('btn-enter-battle').addEventListener('click', () => {
+        SFX.confirm();
+        loadStage(node.stageIndex, node.kind === 'elite');
+      });
+
+      const altarRelicBtn = document.getElementById('btn-altar-relic');
+      if (altarRelicBtn) {
+        altarRelicBtn.addEventListener('click', () => {
+          if ((meta.aetherShards || 0) < 25 || campaign.altarRelicUsed) return;
+          if ((campaign.relics || []).length >= MetaSystem.RUN_RELICS.length) return;
+          meta.aetherShards -= 25;
+          campaign.altarRelicUsed = true;
+          MetaSystem.saveMeta(meta);
+          MetaSystem.saveActiveRun(campaign);
+          refreshHubUI();
+          openRelicDraftModal({ advanceNode: false });
+        });
+      }
+
+      dom.runNodePanel.querySelectorAll('button[data-altar-upg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if ((meta.aetherShards || 0) < 20) return;
+          const h = campaign.roster.find((x) => x.id === btn.dataset.altarUpg);
+          const c = h?.deck.find((x) => !x.upgraded);
+          if (!c) return;
+          c.upgraded = true;
+          meta.aetherShards -= 20;
+          MetaSystem.saveMeta(meta);
+          MetaSystem.saveActiveRun(campaign);
+          SFX.buff();
+          refreshHubUI();
+          openRunMap();
+        });
+      });
+    } else if (node.kind === 'shrine') {
+      renderShrineNode();
+    } else if (node.kind === 'shop') {
+      renderShopNode();
+    } else if (node.kind === 'event') {
+      renderMysteryEventNode();
+    }
+  }
+
+  function renderMysteryEventNode() {
+    const ev = MYSTERY_EVENTS[Math.floor(rand() * MYSTERY_EVENTS.length)];
+    dom.runNodePanel.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
+        <span style="font-size:26px;">${ev.icon}</span>
+        <div>
+          <h3 style="color:#d946ff;margin:0;text-shadow:0 0 8px rgba(217,70,255,0.5);">${escapeHtml(ev.title)}</h3>
+          <div style="font-size:11px;color:var(--fft-muted);">Mount Varde • Trail Encounter</div>
+        </div>
+      </div>
+      <p style="font-size:12px;line-height:1.5;margin-bottom:12px;">${escapeHtml(ev.desc)}</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        ${ev.options
+          .map(
+            (opt) => `<button class="${opt.style === 'primary' ? 'primary-btn' : 'secondary-btn'}" data-ev-opt="${opt.id}">${escapeHtml(opt.label)}</button>`
+          )
+          .join('')}
+      </div>
+    `;
+
+    dom.runNodePanel.querySelectorAll('button[data-ev-opt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const oid = btn.dataset.evOpt;
+        let outcome = '';
+        if (oid === 'dupCard') {
+          const hero = campaign.roster[0];
+          const best = hero.deck.find((c) => c.cardId !== 'strike' && c.cardId !== 'guard') || hero.deck[0];
+          if (best) {
+            hero.deck.push({ uid: `mirror_${Date.now()}`, cardId: best.cardId, rank: 1, upgraded: best.upgraded });
+            outcome = `Duplicated ${resolveCard(best).displayName} into ${hero.name}'s deck!`;
+          }
+          SFX.relicUnlock();
+        } else if (oid === 'shards') {
+          meta.aetherShards = (meta.aetherShards || 0) + 30;
+          MetaSystem.saveMeta(meta);
+          refreshHubUI();
+          SFX.shardGain();
+          outcome = 'Mikkel wedges three cold Oathstones free (+30 ◈ Oathstones)!';
+        } else if (oid === 'takeRelic') {
+          campaign.roster.forEach((h) => {
+            const maxHp = computeHeroStats(h).hp;
+            h.hpPersist = Math.max(10, (h.hpPersist ?? maxHp) - 18);
+          });
+          meta.aetherShards = (meta.aetherShards || 0) + 25;
+          MetaSystem.saveMeta(meta);
+          refreshHubUI();
+          dom.runOverlay.classList.add('hidden');
+          openRelicDraftModal();
+          return;
+        } else if (oid === 'leave') {
+          campaign.roster.forEach((h) => (h.jp += 15));
+          SFX.buff();
+          outcome = 'Hilda traces the carved trail warnings — all heroes gained +15 Renown!';
+        } else if (oid === 'upgradeTwo') {
+          let count = 0;
+          for (const h of campaign.roster) {
+            if (count >= 2) break;
+            const c = h.deck.find((x) => !x.upgraded);
+            if (c) {
+              c.upgraded = true;
+              count++;
+            }
+          }
+          SFX.buff();
+          outcome = `Old Halstein reforged ${count} cards to +!`;
+        } else if (oid === 'trimAndGil') {
+          const h = campaign.roster.find((x) => x.deck.some((c) => c.cardId === 'strike' || c.cardId === 'guard'));
+          if (h) {
+            const idx = h.deck.findIndex((c) => c.cardId === 'strike' || c.cardId === 'guard');
+            if (idx !== -1) h.deck.splice(idx, 1);
+          }
+          campaign.gil += 75;
+          SFX.confirm();
+          outcome = 'Traded 1 basic card for +75 Hacksilver!';
+        } else if (oid === 'fullHeal') {
+          campaign.roster.forEach((h) => {
+            h.hpPersist = computeHeroStats(h).hp;
+            h.jp += 25;
+          });
+          SFX.heal();
+          outcome = 'Warband soaked the frost out — Full Heal & +25 Renown each!';
+        } else if (oid === 'bottle') {
+          campaign.bag.potion = (campaign.bag.potion || 0) + 2;
+          campaign.bag.ether = (campaign.bag.ether || 0) + 2;
+          meta.aetherShards = (meta.aetherShards || 0) + 20;
+          MetaSystem.saveMeta(meta);
+          refreshHubUI();
+          SFX.shardGain();
+          outcome = 'Filled +2 Honey Meads, +2 Pine Tonics & +20 ◈ Oathstones!';
+        }
+
+        dom.runNodePanel.innerHTML = `
+          <h3 style="color:#00f0ff;margin-top:0;">✦ Outcome</h3>
+          <p>${escapeHtml(outcome)}</p>
+          <button id="btn-ev-continue" class="primary-btn">Advance Up Mount Varde →</button>
+        `;
+        document.getElementById('btn-ev-continue').addEventListener('click', () => {
+          campaign.runNode++;
+          SFX.confirm();
+          openRunMap();
+        });
+      });
+    });
+  }
+
+  function renderShrineNode() {
+    const heroRows = campaign.roster
+      .map((h) => {
+        const maxHp = computeHeroStats(h).hp;
+        const curHp = h.hpPersist ?? maxHp;
+        return `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.08);">
+          <span><b>${h.name}</b> (${JOBS[h.job].name})</span>
+          <span>HP ${curHp}/${maxHp} • ${h.jp} Renown</span>
+        </div>`;
+      })
+      .join('');
+
+    const upgButtons = state.shrineUpgradedNode
+      ? '<div style="color:#6eff9b;margin:8px 0;">Card Blessing Applied!</div>'
+      : campaign.roster
+          .map((h) => {
+            const cIdx = h.deck.findIndex((c) => !c.upgraded);
+            if (cIdx === -1) return '';
+            const card = resolveCard(h.deck[cIdx]);
+            return `<button class="secondary-btn" data-shrine-upg="${h.id}" style="margin:3px;">Upgrade ${h.name}'s ${card.name} → ${card.name}+</button>`;
+          })
+          .join('');
+
+    dom.runNodePanel.innerHTML = `
+      <h3 style="color:var(--fft-accent);margin-top:0;">✦ Hearth Shrine</h3>
+      <p>The shelter fire restores your warband's vitality (+100% HP &amp; +20 Renown). Choose one free Card Upgrade (+):</p>
+      <div style="margin-bottom:10px;">${heroRows}</div>
+      <div style="margin-bottom:10px;">${upgButtons}</div>
+      <div style="display:flex;gap:8px;">
+        <button id="btn-shrine-heal" class="primary-btn">Rest &amp; Advance →</button>
+      </div>
+    `;
+
+    dom.runNodePanel.querySelectorAll('button[data-shrine-upg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const h = campaign.roster.find((x) => x.id === btn.dataset.shrineUpg);
+        const c = h?.deck.find((x) => !x.upgraded);
+        if (c) {
+          c.upgraded = true;
+          state.shrineUpgradedNode = true;
+          SFX.buff();
+          renderShrineNode();
+        }
+      });
+    });
+
+    document.getElementById('btn-shrine-heal').addEventListener('click', () => {
+      campaign.roster.forEach((h) => {
+        h.hpPersist = computeHeroStats(h).hp;
+        h.jp += 20;
+      });
+      state.shrineUpgradedNode = false;
+      campaign.runNode++;
+      SFX.heal();
+      openRunMap();
+    });
+  }
+
+  function renderShopNode() {
+    const buyItemBtns = Object.values(ITEM_CATALOG)
+      .map(
+        (it) => `
+        <button class="secondary-btn" data-buy-item="${it.id}" ${campaign.gil < 35 ? 'disabled' : ''}>
+          ${it.name} (35 Hacksilver) [Own: ${campaign.bag[it.id] || 0}]
+        </button>`
+      )
+      .join(' ');
+
+    dom.runNodePanel.innerHTML = `
+      <h3 style="color:var(--fft-accent);margin-top:0;">⛺ Mountain Outfitter — ${campaign.gil} Hacksilver</h3>
+      <p>Stock up on flasks, upgrade a hero card (+), or remove a basic card to tighten merges.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">${buyItemBtns}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        ${campaign.roster
+          .map((h) => {
+            const c = h.deck.find((x) => !x.upgraded);
+            if (!c) return '';
+            const r = resolveCard(c);
+            return `<button class="secondary-btn" data-shop-upg="${h.id}" ${campaign.gil < 45 ? 'disabled' : ''}>
+              Upgrade ${h.name}: ${r.name}+ (45 Hacksilver)
+            </button>`;
+          })
+          .join('')}
+        ${campaign.roster
+          .map((h) => {
+            if (h.deck.length <= 5) return '';
+            const remIdx = h.deck.findIndex((x) => x.cardId === 'strike' || x.cardId === 'guard');
+            if (remIdx === -1) return '';
+            const r = resolveCard(h.deck[remIdx]);
+            return `<button class="secondary-btn" data-shop-rem="${h.id}" ${campaign.gil < 30 ? 'disabled' : ''}>
+              Trim ${h.name}: −${r.name} (30 Hacksilver)
+            </button>`;
+          })
+          .join('')}
+      </div>
+      <button id="btn-shop-leave" class="primary-btn">March to Mount Varde Summit →</button>
+    `;
+
+    dom.runNodePanel.querySelectorAll('button[data-buy-item]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (campaign.gil < 35) return;
+        campaign.gil -= 35;
+        const id = b.dataset.buyItem;
+        campaign.bag[id] = (campaign.bag[id] || 0) + 1;
+        SFX.confirm();
+        openRunMap();
+      });
+    });
+
+    dom.runNodePanel.querySelectorAll('button[data-shop-upg]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (campaign.gil < 45) return;
+        const h = campaign.roster.find((x) => x.id === b.dataset.shopUpg);
+        const c = h?.deck.find((x) => !x.upgraded);
+        if (c) {
+          campaign.gil -= 45;
+          c.upgraded = true;
+          SFX.buff();
+          openRunMap();
+        }
+      });
+    });
+
+    dom.runNodePanel.querySelectorAll('button[data-shop-rem]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (campaign.gil < 30) return;
+        const h = campaign.roster.find((x) => x.id === b.dataset.shopRem);
+        if (!h || h.deck.length <= 5) return;
+        const remIdx = h.deck.findIndex((x) => x.cardId === 'strike' || x.cardId === 'guard');
+        if (remIdx !== -1) {
+          campaign.gil -= 30;
+          h.deck.splice(remIdx, 1);
+          SFX.cancel();
+          openRunMap();
+        }
+      });
+    });
+
+    document.getElementById('btn-shop-leave').addEventListener('click', () => {
+      campaign.runNode++;
+      SFX.confirm();
+      openRunMap();
+    });
+  }
+
+  function openDraftModal(gilGain) {
+    dom.draftOverlay.classList.remove('hidden');
+    if (dom.draftShardBanner && state.lastShardBreakdown?.length) {
+      const total = state.lastShardBreakdown.reduce((s, p) => s + p.amt, 0);
+      dom.draftShardBanner.innerHTML =
+        state.lastShardBreakdown
+          .map((p) => `<span class="shard-chip">+${p.amt}◈ ${escapeHtml(p.label)}</span>`)
+          .join('') + `<span class="shard-chip" style="border-color:#d946ff;color:#f5b8ff;">Total: +${total}◈ (Bank: ${meta.aetherShards}◈)</span>`;
+      dom.draftShardBanner.classList.remove('hidden');
+    }
+    state.draft.heroId = campaign.roster[0].id;
+    buildDraftChoices();
+    renderDraftModal(gilGain);
+  }
+
+  function buildDraftChoices() {
+    const hero = campaign.roster.find((h) => h.id === state.draft.heroId) || campaign.roster[0];
+    const crossSkills = hero.crossJob && JOBS[hero.crossJob] ? JOBS[hero.crossJob].skills : [];
+    const pool = [
+      ...new Set([
+        ...(JOBS[hero.job]?.skills || []),
+        ...crossSkills,
+        'guard',
+        'quickstep',
+        'shuriken',
+        'haste',
+        'asura',
+        'potionToss',
+        'fire',
+        'jumpStrike',
+        'auraBlast',
+      ]),
+    ];
+    const picked = shuffle(pool).slice(0, 3);
+    state.draft.choices = picked.map((cid) => ({
+      uid: `draft_${cid}_${Math.floor(rand() * 1e6).toString(36)}`,
+      cardId: cid,
+      rank: 1,
+      upgraded: rand() < 0.35,
+    }));
+  }
+
+  function renderDraftModal() {
+    dom.draftHeroRow.innerHTML = campaign.roster
+      .map(
+        (h) => `
+      <button class="draft-hero-btn ${h.id === state.draft.heroId ? 'selected' : ''}" data-dh="${h.id}">
+        ${renderPortraitImg(h, h.job, '', h.name)}
+        <span><b>${h.name}</b> (${h.deck.length} cards)</span>
+      </button>`
+      )
+      .join('');
+
+    dom.draftHeroRow.querySelectorAll('.draft-hero-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.draft.heroId = b.dataset.dh;
+        buildDraftChoices();
+        SFX.cursor();
+        renderDraftModal();
+      });
+    });
+
+    dom.draftCardsRow.innerHTML = state.draft.choices
+      .map((inst, idx) => {
+        const c = resolveCard(inst);
+        const base = CARDS[inst.cardId];
+        const evo = base ? `${base.ranks[0].name} → ${base.ranks[1].name} → ${base.ranks[2].name}` : '';
+        return `
+        <button class="spire-card rank-1 cat-${c.category} ${c.upgraded ? 'upgraded' : ''}" data-didx="${idx}">
+          <div>
+            <div class="card-top">
+              <span class="card-name">${escapeHtml(c.displayName)}</span>
+              <span class="card-cost">${c.cost}</span>
+            </div>
+            <div class="card-stars">${c.stars} <span class="card-type">${c.category}${c.aoe ? ' • AoE' : ''}</span></div>
+          </div>
+          <div class="card-desc">${escapeHtml(c.desc)}<div style="color:#ffd859;margin-top:4px;font-size:9px;">${escapeHtml(evo)}</div></div>
+        </button>`;
+      })
+      .join('');
+
+    dom.draftCardsRow.querySelectorAll('.spire-card').forEach((b) => {
+      b.addEventListener('click', () => {
+        const inst = state.draft.choices[Number(b.dataset.didx)];
+        const hero = campaign.roster.find((h) => h.id === state.draft.heroId);
+        if (hero && inst) {
+          hero.deck.push(inst);
+          SFX.victory();
+        }
+        finishDraftAndContinueRun();
+      });
+    });
+  }
+
+  function finishDraftAndContinueRun() {
+    dom.draftOverlay.classList.add('hidden');
+    if (state.pendingRelicAfterDraft) {
+      state.pendingRelicAfterDraft = false;
+      openRelicDraftModal();
+      return;
+    }
+    dom.topHud.classList.add('hidden');
+    dom.combatLog.classList.add('hidden');
+    dom.activeCard.classList.add('hidden');
+    dom.forecastCard.classList.add('hidden');
+    state.stage = null;
+    campaign.runNode++;
+    openRunMap();
+  }
+
+  function openRelicDraftModal(opts = {}) {
+    const advanceNode = opts.advanceNode !== false;
+    const owned = new Set(campaign.relics || []);
+    const avail = MetaSystem.RUN_RELICS.filter((r) => !owned.has(r.id));
+    if (avail.length === 0) {
+      if (advanceNode) {
+        dom.topHud.classList.add('hidden');
+        dom.combatLog.classList.add('hidden');
+        dom.activeCard.classList.add('hidden');
+        dom.forecastCard.classList.add('hidden');
+        state.stage = null;
+        campaign.runNode++;
+      }
+      openRunMap();
+      return;
+    }
+    const choices = shuffle(avail).slice(0, 3);
+    SFX.relicUnlock();
+    dom.relicChoicesRow.innerHTML = choices
+      .map(
+        (r) => `
+        <button class="relic-card" data-relic="${r.id}" style="--neon-c:${r.color};">
+          <div class="relic-icon">${r.icon}</div>
+          <strong>${escapeHtml(r.name)}</strong>
+          <span>${escapeHtml(r.desc)}</span>
+        </button>`
+      )
+      .join('');
+    dom.relicChoicesRow.querySelectorAll('.relic-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!Array.isArray(campaign.relics)) campaign.relics = [];
+        campaign.relics.push(btn.dataset.relic);
+        SFX.victory();
+        dom.relicOverlay.classList.add('hidden');
+        if (advanceNode) {
+          dom.topHud.classList.add('hidden');
+          dom.combatLog.classList.add('hidden');
+          dom.activeCard.classList.add('hidden');
+          dom.forecastCard.classList.add('hidden');
+          state.stage = null;
+          campaign.runNode++;
+        } else {
+          MetaSystem.saveActiveRun(campaign);
+        }
+        openRunMap();
+      });
+    });
+    dom.relicOverlay.classList.remove('hidden');
+  }
+
+  function recordRunHistory(victory) {
+    if (!Array.isArray(meta.runHistory)) meta.runHistory = [];
+    meta.runHistory.unshift({
+      date: MetaSystem.getTodaySeed(),
+      seed: campaign.seed || 'STANDARD',
+      isDaily: !!campaign.isDaily,
+      ascension: campaign.ascension || 0,
+      victory: !!victory,
+      floor: Math.min(RUN_NODES.length, (campaign.runNode || 0) + (victory ? 0 : 1)),
+      relics: (campaign.relics || []).length,
+      gil: campaign.gil || 0,
+    });
+    if (meta.runHistory.length > 12) meta.runHistory.length = 12;
+    MetaSystem.saveMeta(meta);
+  }
+
+  function openCompendiumModal() {
+    if (!dom.compendiumOverlay) return;
+    dom.compendiumOverlay.classList.remove('hidden');
+    renderCompendiumModal();
+    SFX.confirm();
+  }
+
+  function renderCompendiumModal() {
+    if (!dom.compendiumBody) return;
+    if (!Array.isArray(campaign.relics)) campaign.relics = [];
+    const equipped = new Set(campaign.relics);
+    const historyHtml =
+      (meta.runHistory || []).length === 0
+        ? '<div class="party-note">No climbs recorded yet. Complete or attempt a Mount Varde climb!</div>'
+        : meta.runHistory
+            .map(
+              (r) => `
+            <div class="history-row ${r.victory ? '' : 'loss'}">
+              <span><b>${r.victory ? '🏆 VICTORY' : '✖ FALLEN'}</b> • ${escapeHtml(r.isDaily ? r.seed : `ASC ${r.ascension}`)} (${escapeHtml(r.date)})</span>
+              <span>Tier ${r.floor}/${RUN_NODES.length} • ${r.relics} Relics • ${r.gil} Hacksilver</span>
+            </div>`
+            )
+            .join('');
+
+    const relicsHtml = MetaSystem.RUN_RELICS.map((r) => {
+      const isEq = equipped.has(r.id);
+      return `
+      <div class="combo-chart-card" data-toggle-relic="${r.id}" style="--neon-c:${r.color};cursor:pointer;${isEq ? `border-color:${r.color};box-shadow:0 0 12px ${r.color}55;background:rgba(20,34,68,0.85);` : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <strong>${r.icon} ${escapeHtml(r.name)}</strong>
+          <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid ${isEq ? r.color : 'rgba(255,255,255,0.22)'};color:${isEq ? r.color : 'var(--fft-muted)'};">${isEq ? '✓ EQUIPPED' : '+ Equip to Test'}</span>
+        </div>
+        <div>${escapeHtml(r.desc)}</div>
+      </div>`;
+    }).join('');
+
+    dom.compendiumBody.innerHTML = `
+      <div class="status-panel">
+        <h3>⚡ Elemental Combos &amp; Physics Mastery (+5◈ per Combo!)</h3>
+        <div class="combo-chart-grid">
+          <div class="combo-chart-card" style="--neon-c:#ff6b2b;">
+            <strong>💥 THERMAL MELT (Fire on Frost)</strong>
+            <div>Shatters Frosted tile for +16 burst DMG &amp; inflicts DEF-!</div>
+          </div>
+          <div class="combo-chart-card" style="--neon-c:#8bf7ff;">
+            <strong>💨 STEAM BURST (Ice on Fire)</strong>
+            <div>Vaporizes Burning tile for +12 AoE burst DMG!</div>
+          </div>
+          <div class="combo-chart-card" style="--neon-c:#00f0ff;">
+            <strong>⚡ SUPERCONDUCT (Bolt on Frost/Water)</strong>
+            <div>Surges +14 shock DMG (+24 w/ Storm Conduit) &amp; inflicts SLOW!</div>
+          </div>
+          <div class="combo-chart-card" style="--neon-c:#ff2e97;">
+            <strong>🏔 CLIFF FALL (Push off Ledge ≥ 2H)</strong>
+            <div>Shield Bash &amp; Bear Palm toss foes off ledges for +14 FALL DMG!</div>
+          </div>
+          <div class="combo-chart-card" style="--neon-c:#ff9a3c;">
+            <strong>🧱 WALL / UNIT SLAM (Blocked Push)</strong>
+            <div>Slamming foes into walls or allies deals +10 SLAM (+6 bump)!</div>
+          </div>
+          <div class="combo-chart-card" style="--neon-c:#d946ff;">
+            <strong>★★★ RANK III FUSION &amp; CHAINS</strong>
+            <div>Shift (◀ ▶) twins to fuse ★★/★★★ and trigger rising-pitch neon chains!</div>
+          </div>
+        </div>
+      </div>
+      <div class="status-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+          <h3 style="margin:0;">◈ All ${MetaSystem.RUN_RELICS.length} Run-Breaking Relics (${equipped.size} Equipped — Click to Toggle)</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="btn-equip-featured-relics" class="primary-btn" style="padding:4px 9px;font-size:10px;">✦ Equip Featured Sprint-9 Relics</button>
+            <button id="btn-clear-relics" class="secondary-btn" style="padding:4px 9px;font-size:10px;">Clear Relics</button>
+          </div>
+        </div>
+        <div class="compendium-relic-grid">${relicsHtml}</div>
+      </div>
+      <div class="status-panel">
+        <h3>📜 Expedition Run History (${(meta.runHistory || []).length} Recorded)</h3>
+        ${historyHtml}
+      </div>
+      <div class="status-panel">
+        <h3>🔄 Cross-Device Save Transfer (PC ↔ Phone)</h3>
+        <div class="save-transfer-row">
+          <button id="btn-export-save" class="secondary-btn">📋 Copy Save Code</button>
+          <button id="btn-import-save" class="primary-btn">📥 Import Save Code</button>
+          <span id="save-transfer-status" class="party-note"></span>
+        </div>
+      </div>
+    `;
+
+    dom.compendiumBody.querySelectorAll('[data-toggle-relic]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const rid = el.dataset.toggleRelic;
+        const idx = campaign.relics.indexOf(rid);
+        if (idx >= 0) {
+          campaign.relics.splice(idx, 1);
+          SFX.cancel();
+        } else {
+          campaign.relics.push(rid);
+          SFX.relicUnlock();
+        }
+        renderRelicBar();
+        renderCompendiumModal();
+      });
+    });
+
+    const btnFeatured = document.getElementById('btn-equip-featured-relics');
+    if (btnFeatured) {
+      btnFeatured.addEventListener('click', () => {
+        const featured = ['hearthstoneCore', 'valkyrieFeather', 'volcanicCrucible', 'cairnAnchor'];
+        featured.forEach((rid) => {
+          if (!campaign.relics.includes(rid)) campaign.relics.push(rid);
+        });
+        SFX.relicUnlock();
+        renderRelicBar();
+        renderCompendiumModal();
+      });
+    }
+
+    const btnClear = document.getElementById('btn-clear-relics');
+    if (btnClear) {
+      btnClear.addEventListener('click', () => {
+        campaign.relics = [];
+        SFX.cancel();
+        renderRelicBar();
+        renderCompendiumModal();
+      });
+    }
+
+    const saveStatus = document.getElementById('save-transfer-status');
+    const btnExportSave = document.getElementById('btn-export-save');
+    if (btnExportSave) {
+      btnExportSave.addEventListener('click', async () => {
+        try {
+          const code = btoa(unescape(encodeURIComponent(JSON.stringify(meta))));
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(code);
+            if (saveStatus) saveStatus.textContent = '✓ Save code copied to clipboard!';
+          } else {
+            window.prompt('Copy your CAIRNBOUND Save Code:', code);
+            if (saveStatus) saveStatus.textContent = '✓ Save code ready to copy.';
+          }
+          SFX.confirm();
+        } catch {
+          const code = btoa(unescape(encodeURIComponent(JSON.stringify(meta))));
+          window.prompt('Copy your CAIRNBOUND Save Code:', code);
+        }
+      });
+    }
+
+    const btnImportSave = document.getElementById('btn-import-save');
+    if (btnImportSave) {
+      btnImportSave.addEventListener('click', () => {
+        const raw = window.prompt('Paste your CAIRNBOUND Save Code:');
+        if (!raw || !raw.trim()) return;
+        try {
+          const parsed = JSON.parse(decodeURIComponent(escape(atob(raw.trim()))));
+          if (!parsed || typeof parsed !== 'object' || (!('aetherShards' in parsed) && !Array.isArray(parsed.unlockedJobs))) {
+            throw new Error('Invalid save format');
+          }
+          meta = {
+            ...meta,
+            ...parsed,
+            quadrantCounts: { ...(meta.quadrantCounts || {}), ...(parsed.quadrantCounts || {}) },
+            heroPassiveTiers: { ...(meta.heroPassiveTiers || {}), ...(parsed.heroPassiveTiers || {}) },
+            unlockedJobs: Array.isArray(parsed.unlockedJobs) ? parsed.unlockedJobs : meta.unlockedJobs,
+            runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : meta.runHistory,
+          };
+          MetaSystem.saveMeta(meta);
+          refreshHubUI();
+          SFX.victory();
+          renderCompendiumModal();
+          const st = document.getElementById('save-transfer-status');
+          if (st) st.textContent = '✓ Save imported successfully!';
+        } catch {
+          SFX.cancel();
+          if (saveStatus) saveStatus.textContent = '✖ Invalid save code.';
+        }
+      });
+    }
+  }
+
+  // ---------- Outpost Hero Shrine (Permanent Innate Passive Tiers) ----------
+
+  function openHeroShrineModal() {
+    if (!dom.shrineOverlay) return;
+    dom.shrineOverlay.classList.remove('hidden');
+    renderHeroShrineModal();
+    SFX.confirm();
+  }
+
+  function renderHeroShrineModal() {
+    const shards = meta.aetherShards || 0;
+    dom.shrineShardTotal.textContent = `Permanent Oathstones: ${shards} ◈ (Earned from every Battle, Elite, Boss & Daily Climb)`;
+
+    const jobByHero = { p_vance: 'knight', p_lyra: 'archer', p_mordecai: 'blackmage', p_elara: 'whitemage' };
+    dom.shrineHeroGrid.innerHTML = Object.values(MetaSystem.HERO_PASSIVES)
+      .map((p) => {
+        const curTier = (meta.heroPassiveTiers && meta.heroPassiveTiers[p.heroId]) || 1;
+        const nextTier = curTier < 3 ? curTier + 1 : null;
+        const nextCost = nextTier ? MetaSystem.PASSIVE_TIER_COSTS[nextTier] : null;
+        const canAfford = nextCost && shards >= nextCost;
+        const tiersHtml = p.tiers
+          .map(
+            (t) => `
+            <div class="shrine-tier-row ${t.tier <= curTier ? 'unlocked' : ''}" style="--neon-c:${p.color};">
+              <b>Tier ${t.tier === 3 ? 'III' : t.tier === 2 ? 'II' : 'I'}${t.tier <= curTier ? ' ✓' : ''}:</b> ${escapeHtml(t.desc)}
+            </div>`
+          )
+          .join('');
+        return `
+          <div class="shrine-card" style="--neon-c:${p.color};">
+            <div class="shrine-card-head">
+              ${renderPortraitImg(p.heroId, jobByHero[p.heroId] || 'squire', '', p.heroName)}
+              <div>
+                <strong style="color:${p.color};font-size:13px;">${escapeHtml(p.heroName)} — ${escapeHtml(p.name)}</strong>
+                <div style="font-size:10px;color:var(--fft-muted);">"${escapeHtml(p.tagline)}" • Current: Tier ${curTier === 3 ? 'III' : curTier === 2 ? 'II' : 'I'}</div>
+              </div>
+            </div>
+            <div class="shrine-tier-list">${tiersHtml}</div>
+            ${
+              nextTier
+                ? `<button class="primary-btn" data-upgrade-hero="${p.heroId}" style="border-color:${p.color};" ${canAfford ? '' : 'disabled'}>
+                    ${nextTier === 3 ? '✦ Awaken Tier III' : '✦ Upgrade to Tier II'} (${nextCost} ◈)
+                  </button>`
+                : `<div style="text-align:center;color:${p.color};font-weight:900;font-size:11px;padding:4px;">✦ MAX AWAKENED (TIER III) ✦</div>`
+            }
+          </div>`;
+      })
+      .join('');
+
+    dom.shrineHeroGrid.querySelectorAll('button[data-upgrade-hero]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hid = btn.dataset.upgradeHero;
+        const cur = (meta.heroPassiveTiers && meta.heroPassiveTiers[hid]) || 1;
+        const cost = MetaSystem.PASSIVE_TIER_COSTS[cur + 1];
+        if (!cost || (meta.aetherShards || 0) < cost) return;
+        meta.aetherShards -= cost;
+        meta.heroPassiveTiers[hid] = cur + 1;
+        MetaSystem.saveMeta(meta);
+        SFX.relicUnlock();
+        refreshHubUI();
+        renderHeroShrineModal();
+      });
+    });
+  }
+
+  // ---------- War Room (Party, Jobs, Decks, Status, Bag) ----------
+
+  function openPartyModal(initialTab = 'status') {
+    state.partyModal.open = true;
+    state.partyModal.tab = initialTab;
+    const inBattle = !!state.stage && state.mode !== 'ended';
+    dom.partyModeNote.textContent = inBattle
+      ? 'Battle in progress — inspect unit stats, Draw/Discard piles, enemy intents & Bag.'
+      : 'Switch Jobs (swaps starter deck), upgrade cards (+ with Renown), or equip Gear.';
+    dom.rosterColLabel.textContent = inBattle ? 'FIELD UNITS' : 'PARTY ROSTER';
+
+    const list = inBattle ? state.units.filter((u) => !u.crystallized) : campaign.roster;
+    if (!list.some((x) => x.id === state.partyModal.selectedId)) {
+      state.partyModal.selectedId = list[0]?.id || 'p_vance';
+    }
+    dom.partyOverlay.classList.remove('hidden');
+    renderPartyModal();
+  }
+
+  function closePartyModal() {
+    state.partyModal.open = false;
+    dom.partyOverlay.classList.add('hidden');
+  }
+
+  function renderPartyModal() {
+    const inBattle = !!state.stage && state.mode !== 'ended';
+    const entities = inBattle ? state.units.filter((u) => !u.crystallized) : campaign.roster;
+
+    dom.partyRosterList.innerHTML = entities
+      .map((ent) => {
+        const isHero = !inBattle || !!ent.heroRef;
+        const jobName = inBattle ? ent.jobTitle : JOBS[ent.job].name;
+        const teamCls = inBattle && ent.team === 'enemy' ? 'enemy' : '';
+        const selCls = ent.id === state.partyModal.selectedId ? 'selected' : '';
+        return `
+          <button class="roster-card ${teamCls} ${selCls}" data-eid="${ent.id}">
+            ${renderPortraitImg(ent, ent.job, '', ent.name)}
+            <div class="roster-meta">
+              <strong>${escapeHtml(ent.name)}${isHero ? '' : ' (Enemy)'}</strong>
+              <span>${escapeHtml(jobName)}</span>
+            </div>
+          </button>`;
+      })
+      .join('');
+
+    dom.partyRosterList.querySelectorAll('.roster-card').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        SFX.cursor();
+        state.partyModal.selectedId = btn.dataset.eid;
+        renderPartyModal();
+      });
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((tb) => {
+      tb.classList.toggle('active', tb.dataset.tab === state.partyModal.tab);
+    });
+
+    const selected = entities.find((e) => e.id === state.partyModal.selectedId) || entities[0];
+    if (!selected) return;
+
+    if (state.partyModal.tab === 'status') renderStatusTab(selected, inBattle);
+    else if (state.partyModal.tab === 'jobs') renderJobsDeckTab(selected, inBattle);
+    else renderInventoryTab();
+  }
+
+  function renderStatusTab(ent, inBattle) {
+    const hero = inBattle ? ent.heroRef : ent;
+    const stats = inBattle
+      ? {
+          hp: `${ent.hp}/${ent.maxHp}`,
+          blk: ent.block,
+          atk: ent.atk,
+          mag: ent.mag,
+          def: ent.def,
+          spd: ent.spd,
+          move: ent.move,
+          jump: ent.jump,
+          range: `${ent.rangeMin}-${ent.rangeMax}`,
+        }
+      : (() => {
+          const s = computeHeroStats(hero);
+          return {
+            hp: `${hero.hpPersist ?? s.hp}/${s.hp}`,
+            blk: 0,
+            atk: s.atk,
+            mag: s.mag,
+            def: s.def,
+            spd: s.spd,
+            move: s.move,
+            jump: s.jump,
+            range: `${s.rangeMin}-${s.rangeMax}`,
+          };
+        })();
+
+    let equipHtml = '<div class="bag-item-desc">Enemy units use fixed battlefield gear.</div>';
+    if (hero) {
+      const slots = ['weapon', 'armor', 'accessory'];
+      const allPool = [...new Set([...Object.values(hero.equip), ...campaign.ownedGear])].filter(Boolean);
+      equipHtml = slots
+        .map((slot) => {
+          const curId = hero.equip[slot];
+          if (inBattle) {
+            const eq = curId ? EQUIPMENT[curId] : null;
+            return `<div class="equip-slot"><label>${slot}</label><div>${eq ? `${eq.name} (${eq.desc})` : 'None'}</div></div>`;
+          }
+          const options = allPool
+            .filter((gid) => EQUIPMENT[gid] && EQUIPMENT[gid].slot === slot)
+            .map((gid) => {
+              const eq = EQUIPMENT[gid];
+              const used = campaign.roster.some((o) => o !== hero && o.equip[slot] === gid);
+              return `<option value="${gid}" ${gid === curId ? 'selected' : ''}>${eq.name} (${eq.desc})${used ? ' [In Use]' : ''}</option>`;
+            })
+            .join('');
+          return `<div class="equip-slot"><label>${slot}</label><select data-slot="${slot}"><option value="">— Unequipped —</option>${options}</select></div>`;
+        })
+        .join('');
+    }
+
+    const passiveBox = inBattle && ent.team === 'enemy' && ent.passive && ENEMY_PASSIVES[ent.passive]
+      ? `<div class="passive-readout">PASSIVE: <b>${escapeHtml(ENEMY_PASSIVES[ent.passive].name)}</b> — ${escapeHtml(ENEMY_PASSIVES[ent.passive].desc)}</div>`
+      : '';
+    const battleExtras = inBattle && ent.team === 'enemy' && ent.intent
+      ? `${passiveBox}<div class="intent-readout">INTENT: <b>${escapeHtml(ent.intent.skillName)}</b> → ${escapeHtml(ent.intent.targetName)}</div>`
+      : '';
+    const lvInfo = hero
+      ? `<div><span>Level</span><b>${hero.level} (${hero.exp}/100)</b></div><div><span>Renown / Silver</span><b>${hero.jp} RN / ${campaign.gil} Ag</b></div>`
+      : '';
+
+    dom.partyTabContent.innerHTML = `
+      <div class="status-grid">
+        <div class="status-panel">
+          <h3>Combat Attributes — ${escapeHtml(ent.name)}</h3>
+          <div class="stat-table">
+            ${lvInfo}
+            <div><span>HP</span><b>${stats.hp}</b></div>
+            <div><span>BLOCK</span><b>${stats.blk}</b></div>
+            <div><span>ATK</span><b>${stats.atk}</b></div>
+            <div><span>MAG</span><b>${stats.mag}</b></div>
+            <div><span>DEF</span><b>${stats.def}</b></div>
+            <div><span>SPD</span><b>${stats.spd}</b></div>
+            <div><span>MOVE</span><b>${stats.move}</b></div>
+            <div><span>JUMP</span><b>${stats.jump}</b></div>
+            <div><span>RANGE</span><b>${stats.range}</b></div>
+            <div><span>JOB</span><b>${escapeHtml(inBattle ? ent.jobTitle : JOBS[hero.job].name)}</b></div>
+          </div>
+          ${battleExtras}
+        </div>
+        <div class="status-panel">
+          <h3>Equipped Gear</h3>
+          ${equipHtml}
+        </div>
+      </div>
+    `;
+
+    if (hero && !inBattle) {
+      dom.partyTabContent.querySelectorAll('select[data-slot]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const slot = sel.dataset.slot;
+          const newGear = sel.value || null;
+          if (newGear) {
+            const prevOwner = campaign.roster.find((h) => h !== hero && h.equip[slot] === newGear);
+            if (prevOwner) prevOwner.equip[slot] = hero.equip[slot];
+          }
+          hero.equip[slot] = newGear;
+          SFX.confirm();
+          renderPartyModal();
+        });
+      });
+    }
+  }
+
+  function renderJobsDeckTab(ent, inBattle) {
+    const hero = inBattle ? ent.heroRef : ent;
+    if (!hero) {
+      const handRows = (ent.hand || [])
+        .map((inst) => {
+          const c = resolveCard(inst);
+          return c ? `<div class="skill-learn-row"><div><strong>${c.stars} ${escapeHtml(c.displayName)}</strong> (${c.cost} EN)<div class="skill-desc">${escapeHtml(c.desc)}</div></div></div>` : '';
+        })
+        .join('');
+      const passiveHtml = ent.passive && ENEMY_PASSIVES[ent.passive]
+        ? `<div class="passive-readout" style="margin-bottom:8px;">PASSIVE: <b>${escapeHtml(ENEMY_PASSIVES[ent.passive].name)}</b> — ${escapeHtml(ENEMY_PASSIVES[ent.passive].desc)}</div>`
+        : '';
+      dom.partyTabContent.innerHTML = `<div class="status-panel"><h3>Enemy Hand &amp; Passive</h3>${passiveHtml}${handRows || 'No cards in hand'}</div>`;
+      return;
+    }
+
+    const curJob = JOBS[hero.job];
+    const qCounts = meta.quadrantCounts || {};
+    const allUnlocked = Object.values(JOBS).every((j) => isJobUnlocked(j.id));
+
+    const qNameMap = { melee: 'Steel', ranged: 'Hunt', magic: 'Lore', utility: 'Wind' };
+    const renderJobCard = (j) => {
+      const unlocked = isJobUnlocked(j.id);
+      const qTags = (j.quadrants || []).map((q) => qNameMap[q] || q.toUpperCase()).join(' × ');
+      const reqStr =
+        !unlocked && j.unlockReq
+          ? 'Lock: ' + Object.entries(j.unlockReq).map(([q, n]) => `${qCounts[q] || 0}/${n} ${qNameMap[q] || q}`).join(', ')
+          : qTags;
+      return `
+        <button class="job-card ${hero.job === j.id ? 'current' : ''} ${unlocked ? '' : 'locked'}" data-job="${j.id}" ${inBattle || !unlocked ? 'disabled' : ''}>
+          <img src="${getPortraitDataURL(j.id)}" alt="${j.name}" />
+          <div>
+            <strong>${unlocked ? '' : '🔒 '}${j.name}</strong>
+            <span>${escapeHtml(reqStr)}</span>
+          </div>
+        </button>`;
+    };
+
+    const allJobsList = Object.values(JOBS);
+    const pureQuads = [
+      { key: 'melee', label: '⚔ STEEL', cls: 'q-melee' },
+      { key: 'ranged', label: '🏹 HUNT', cls: 'q-ranged' },
+      { key: 'magic', label: '✦ LORE', cls: 'q-magic' },
+      { key: 'utility', label: '⏳ WIND', cls: 'q-utility' },
+    ];
+    const hybridJobs = allJobsList.filter((j) => (j.quadrants || []).length >= 2);
+    const vennBoardHtml = `
+      <div class="venn-board">
+        ${pureQuads
+          .map((q) => {
+            const list = allJobsList.filter((j) => (j.quadrants || []).length === 1 && j.quadrants[0] === q.key);
+            const cardsHtml = list.length
+              ? list.map(renderJobCard).join('')
+              : `<div class="party-note" style="font-size:10px;margin:4px 0;">All Wind jobs are cross-discipline Hybrids below (${qCounts[q.key] || 0} Wind cards played).</div>`;
+            return `
+              <div class="venn-quad ${q.cls}">
+                <div class="venn-quad-head"><span>${q.label}</span><small>${qCounts[q.key] || 0}</small></div>
+                <div class="job-grid">${cardsHtml}</div>
+              </div>`;
+          })
+          .join('')}
+        <div class="venn-hybrid-band">
+          <div class="venn-quad-head"><span>◈ HYBRID OVERLAPS (DUAL-QUADRANT MASTERY)</span><small>${hybridJobs.filter((j) => isJobUnlocked(j.id)).length}/${hybridJobs.length}</small></div>
+          <div class="job-grid">${hybridJobs.map(renderJobCard).join('')}</div>
+        </div>
+      </div>`;
+
+    const passive = curJob.jpPassive;
+    const hasPassive = passive && heroHasPassive(hero, passive.id);
+    const crossOptions = Object.values(JOBS)
+      .filter((j) => j.id !== hero.job && isJobUnlocked(j.id))
+      .map((j) => `<option value="${j.id}" ${hero.crossJob === j.id ? 'selected' : ''}>${j.name} (${(j.quadrants || []).join('/')})</option>`)
+      .join('');
+
+    const deckRows = hero.deck
+      .map((inst, idx) => {
+        const c = resolveCard(inst);
+        if (!c) return '';
+        const base = CARDS[inst.cardId];
+        const evo = base ? `${base.ranks[0].name} → ${base.ranks[1].name} → ${base.ranks[2].name}` : '';
+        return `
+          <div class="skill-learn-row">
+            <div>
+              <strong style="color:${c.upgraded ? '#7effaa' : '#fff'}">${escapeHtml(c.displayName)}</strong>
+              <span class="skill-cost">(${c.cost} EN • ${c.category})</span>
+              <div class="skill-desc">${escapeHtml(c.desc)}</div>
+              <div class="skill-desc" style="color:#ffd859;">Merge Path: ${escapeHtml(evo)}</div>
+            </div>
+            ${
+              c.upgraded
+                ? '<span style="color:#7effaa;font-weight:700;font-size:11px;">MAX +</span>'
+                : `<button data-upg-idx="${idx}" ${hero.jp < 30 ? 'disabled' : ''}>Upgrade + (30 RN)</button>`
+            }
+          </div>`;
+      })
+      .join('');
+
+    dom.partyTabContent.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <span style="color:var(--fft-accent);font-weight:700;">${escapeHtml(hero.name)} — ${hero.jp} Renown • ${hero.deck.length} Cards</span>
+        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+          <span class="quad-pill q-melee">Steel:${qCounts.melee || 0}</span>
+          <span class="quad-pill q-ranged">Hunt:${qCounts.ranged || 0}</span>
+          <span class="quad-pill q-magic">Lore:${qCounts.magic || 0}</span>
+          <span class="quad-pill q-utility">Wind:${qCounts.utility || 0}</span>
+          ${allUnlocked ? '' : '<button id="btn-sandbox-unlock" class="secondary-btn" style="padding:3px 7px;font-size:10px;">Sandbox: Unlock All Jobs</button>'}
+        </div>
+      </div>
+      ${vennBoardHtml}
+      <div class="job-detail-grid">
+        <div class="job-meta-box burn-box">
+          <strong>🔥 Class Burn (${escapeHtml(curJob.name)})</strong>
+          <div>${escapeHtml(curJob.burn?.label || '+2 Move & +5 Block')}</div>
+        </div>
+        <div class="job-meta-box downfall-box">
+          <strong>⚠ Class Downfall — ${escapeHtml(curJob.downfall?.name || 'None')}</strong>
+          <div>${escapeHtml(curJob.downfall?.desc || 'None')}</div>
+        </div>
+        <div class="job-meta-box">
+          <strong>✦ Renown Class Passive — ${escapeHtml(passive?.name || 'None')}</strong>
+          <div style="margin-bottom:5px;">${escapeHtml(passive?.desc || '')}</div>
+          ${
+            !passive
+              ? ''
+              : hasPassive
+              ? '<span style="color:#7effaa;font-weight:700;">✓ ACTIVE PASSIVE</span>'
+              : `<button id="btn-unlock-passive" class="primary-btn" style="padding:3px 8px;font-size:10px;" ${hero.jp < passive.cost ? 'disabled' : ''}>Learn Passive (${passive.cost} RN)</button>`
+          }
+        </div>
+        <div class="job-meta-box">
+          <strong>◈ Cross-Job Prism (Draft Pool)</strong>
+          <div style="margin-bottom:4px;color:var(--fft-muted);">Draft cards from a second job to cover your downfall:</div>
+          <select id="sel-cross-job" style="width:100%;background:#111936;color:#f3efe0;border:1px solid rgba(214,182,105,0.5);padding:4px 6px;font-size:11px;" ${inBattle ? 'disabled' : ''}>
+            <option value="">— None (Pure ${escapeHtml(curJob.name)}) —</option>
+            ${crossOptions}
+          </select>
+        </div>
+      </div>
+      <div class="status-panel">
+        <h3>Character Deck (Switch Job resets base cards; Renown Passives &amp; Upgrades persist!)</h3>
+        ${deckRows}
+      </div>
+    `;
+
+    const unlockBtn = document.getElementById('btn-sandbox-unlock');
+    if (unlockBtn) {
+      unlockBtn.addEventListener('click', () => {
+        meta.unlockedJobs = Object.keys(JOBS);
+        MetaSystem.saveMeta(meta);
+        refreshHubUI();
+        SFX.victory();
+        renderPartyModal();
+      });
+    }
+
+    const passiveBtn = document.getElementById('btn-unlock-passive');
+    if (passiveBtn && passive) {
+      passiveBtn.addEventListener('click', () => {
+        if (hero.jp < passive.cost || heroHasPassive(hero, passive.id)) return;
+        hero.jp -= passive.cost;
+        if (!Array.isArray(hero.unlockedPassives)) hero.unlockedPassives = [];
+        hero.unlockedPassives.push(passive.id);
+        SFX.victory();
+        renderPartyModal();
+      });
+    }
+
+    const crossSel = document.getElementById('sel-cross-job');
+    if (crossSel && !inBattle) {
+      crossSel.addEventListener('change', () => {
+        hero.crossJob = crossSel.value || null;
+        SFX.cursor();
+      });
+    }
+
+    if (!inBattle) {
+      dom.partyTabContent.querySelectorAll('.job-card').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const newJob = btn.dataset.job;
+          if (!isJobUnlocked(newJob)) return;
+          if (hero.job !== newJob) {
+            hero.job = newJob;
+            if (hero.crossJob === newJob) hero.crossJob = null;
+            hero.deck = makeDeckFromJob(newJob);
+            SFX.confirm();
+            renderPartyModal();
+          }
+        });
+      });
+    }
+
+    dom.partyTabContent.querySelectorAll('button[data-upg-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.upgIdx);
+        const inst = hero.deck[idx];
+        if (!inst || inst.upgraded || hero.jp < 30) return;
+        hero.jp -= 30;
+        inst.upgraded = true;
+        if (inBattle && ent.heroRef === hero) {
+          // Upgrade live copy in draw/hand/discard if present
+          const live = [...ent.drawPile, ...ent.hand, ...ent.discardPile].find((x) => x.uid === inst.uid);
+          if (live) live.upgraded = true;
+          renderHandDock();
+        }
+        SFX.buff();
+        renderPartyModal();
+      });
+    });
+  }
+
+  function renderInventoryTab() {
+    const bagHtml = Object.entries(campaign.bag)
+      .map(([id, qty]) => {
+        const it = ITEM_CATALOG[id];
+        if (!it) return '';
+        return `
+          <div class="bag-item">
+            <div class="bag-item-head"><span>${it.name}</span><span>x${qty}</span></div>
+            <div class="bag-item-desc">${it.desc}</div>
+          </div>`;
+      })
+      .join('');
+
+    const allGearIds = [
+      ...new Set([...campaign.ownedGear, ...campaign.roster.flatMap((h) => Object.values(h.equip).filter(Boolean))]),
+    ];
+
+    const gearHtml = allGearIds
+      .map((gid) => {
+        const eq = EQUIPMENT[gid];
+        if (!eq) return '';
+        const wearer = campaign.roster.find((h) => Object.values(h.equip).includes(gid));
+        return `
+          <div class="bag-item">
+            <div class="bag-item-head"><span>${eq.name}</span><span>${wearer ? wearer.name : 'Bag'}</span></div>
+            <div class="bag-item-desc">${eq.slot.toUpperCase()} • ${eq.desc}</div>
+          </div>`;
+      })
+      .join('');
+
+    dom.partyTabContent.innerHTML = `
+      <div class="status-panel" style="margin-bottom:10px;">
+        <h3>Consumable Supplies</h3>
+        <div class="bag-grid">${bagHtml}</div>
+      </div>
+      <div class="status-panel">
+        <h3>Armory &amp; Relics</h3>
+        <div class="bag-grid">${gearHtml}</div>
+      </div>
+    `;
+  }
+
+  // ---------- Mouse & Keyboard Input ----------
+
+  function syncCameraUI() {
+    if (dom.btnZoomReset) {
+      dom.btnZoomReset.textContent = `🔍 ${Math.round((state.cam.zoom || 1) * 100)}%`;
+    }
+    if (vfx3d.setCamera) vfx3d.setCamera(state.cam);
+  }
+
+  function clampCamera() {
+    const cam = state.cam;
+    cam.zoom = Math.max(cam.minZoom, Math.min(cam.maxZoom, cam.zoom));
+    const maxPanX = Math.max(85, Math.round((cam.zoom - 0.5) * 210));
+    const maxPanY = Math.max(55, Math.round((cam.zoom - 0.5) * 135));
+    cam.panX = Math.max(-maxPanX, Math.min(maxPanX, cam.panX));
+    cam.panY = Math.max(-maxPanY, Math.min(maxPanY, cam.panY));
+    syncCameraUI();
+  }
+
+  function resetCamera() {
+    state.cam.zoom = 1;
+    state.cam.panX = 0;
+    state.cam.panY = 0;
+    syncCameraUI();
+  }
+
+  function setZoomAt(newZoom, screenMx = CANVAS_W / 2, screenMy = CANVAS_H / 2) {
+    const cam = state.cam;
+    const oldZoom = cam.zoom || 1;
+    const clampedZoom = Math.max(cam.minZoom, Math.min(cam.maxZoom, newZoom));
+    const cx = CANVAS_W / 2;
+    const cy = CANVAS_H / 2;
+    const worldX = (screenMx - cx - cam.panX) / oldZoom + cx;
+    const worldY = (screenMy - cy - cam.panY) / oldZoom + cy;
+    cam.zoom = clampedZoom;
+    cam.panX = screenMx - cx - (worldX - cx) * clampedZoom;
+    cam.panY = screenMy - cy - (worldY - cy) * clampedZoom;
+    clampCamera();
+  }
+
+  function rawCanvasCoordsFromClient(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width || 1;
+    const h = rect.height || 1;
+    return {
+      mx: ((clientX - rect.left) / w) * CANVAS_W,
+      my: ((clientY - rect.top) / h) * CANVAS_H,
+    };
+  }
+
+  function rawCanvasCoordsFromEvent(e) {
+    const pt = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+    return rawCanvasCoordsFromClient(pt.clientX, pt.clientY);
+  }
+
+  function canvasCoordsFromEvent(e) {
+    const raw = rawCanvasCoordsFromEvent(e);
+    const cam = state.cam;
+    const cx = CANVAS_W / 2;
+    const cy = CANVAS_H / 2;
+    const z = cam.zoom || 1;
+    return {
+      mx: (raw.mx - cx - cam.panX) / z + cx,
+      my: (raw.my - cy - cam.panY) / z + cy,
+    };
+  }
+
+  function pickTileAt(mx, my) {
+    const cells = [];
+    for (let y = 0; y < GRID_N; y++) {
+      for (let x = 0; x < GRID_N; x++) {
+        const { rx, ry } = toView(x, y);
+        cells.push({ x, y, depth: rx + ry });
+      }
+    }
+    cells.sort((a, b) => b.depth - a.depth);
+
+    for (const c of cells) {
+      const u = getUnitAt(c.x, c.y, true);
+      if (!u) continue;
+      const h = state.grid[c.y][c.x].height;
+      const { sx, sy } = tileToScreen(c.x, c.y, h);
+      if (mx >= sx - 12 && mx <= sx + 12 && my >= sy - 34 && my <= sy + 4) {
+        return { x: c.x, y: c.y };
+      }
+    }
+
+    function pointInQuad(px, py, q) {
+      let pos = 0;
+      let neg = 0;
+      for (let i = 0; i < 4; i++) {
+        const a = q[i];
+        const b = q[(i + 1) % 4];
+        const cross = (b.sx - a.sx) * (py - a.sy) - (b.sy - a.sy) * (px - a.sx);
+        if (cross > 0) pos++;
+        else if (cross < 0) neg++;
+      }
+      return pos === 0 || neg === 0;
+    }
+
+    for (const c of cells) {
+      const h = state.grid[c.y][c.x].height;
+      const quad = getTileQuad(c.x, c.y, h);
+      if (pointInQuad(mx, my, quad)) return { x: c.x, y: c.y };
+    }
+    return null;
+  }
+
+  function handleTileHover(x, y) {
+    if (state.hoverTile.x === x && state.hoverTile.y === y) return;
+    state.hoverTile = { x, y };
+    if (state.mode === 'target' && state.pendingAction) {
+      const spec = getActionSpec(state.activeUnit, state.pendingAction);
+      state.aoeTiles = computeAoeTiles(x, y, spec.aoe || 0);
+    }
+    updateForecastCard();
+  }
+
+  async function handleTileConfirm(x, y) {
+    try {
+      if (state.isFxLab) {
+        state.fxLabTarget = { x, y };
+        triggerFxLab(x, y);
+        return;
+      }
+      if (!state.stage || ['animating', 'ai', 'ended'].includes(state.mode)) return;
+
+      if (state.mode === 'move') {
+        const k = tileKey(x, y);
+        if (!state.moveTiles.has(k)) {
+          SFX.cancel();
+          return;
+        }
+        await executeMove(state.activeUnit, state.moveTiles.get(k));
+        if (checkBattleEnd()) return;
+        if (state.activeUnit && state.activeUnit.ko) {
+          advanceToNextTurn();
+          return;
+        }
+        if (state.mode !== 'ended') openHandMode();
+        return;
+      }
+
+      if (state.mode === 'target') {
+        const k = tileKey(x, y);
+        if (!state.targetTiles.has(k)) {
+          SFX.cancel();
+          return;
+        }
+        await executeAction(state.activeUnit, state.pendingAction, x, y);
+        return;
+      }
+
+      if (state.mode === 'facing') {
+        const u = state.activeUnit;
+        const dx = x - u.x;
+        const dy = y - u.y;
+        if (dx === 0 && dy === 0) return;
+        const wf = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0;
+        finishPlayerTurnWithFacing(wf);
+      }
+    } catch (err) {
+      console.error('[CAIRNBOUND handleTileConfirm recovery]', err);
+      state.cardAnimLock = false;
+      if (state.stage && state.activeUnit && state.activeUnit.team === 'player' && !state.activeUnit.isFamiliar && state.mode !== 'ended') {
+        openHandMode();
+      }
+    }
+  }
+
+  function handleCancel() {
+    if (state.partyModal.open) {
+      SFX.cancel();
+      closePartyModal();
+      return;
+    }
+    if (state.mode === 'move' || state.mode === 'target' || state.mode === 'facing') {
+      SFX.cancel();
+      openHandMode();
+    } else if (!dom.subMenu.classList.contains('hidden')) {
+      SFX.cancel();
+      dom.subMenu.classList.add('hidden');
+    }
+  }
+
+  let lastTouchEndTime = 0;
+  let touchStartPos = null;
+  let wasMultiTouch = false;
+  let pinchStartDist = 0;
+  let pinchStartZoom = 1;
+  let pinchLastMid = null;
+  let isMousePanning = false;
+  let mousePanMoved = false;
+  let mousePanLast = null;
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (!state.stage) return;
+      e.preventDefault();
+      const raw = rawCanvasCoordsFromEvent(e);
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setZoomAt(state.cam.zoom * factor, raw.mx, raw.my);
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (!state.stage) return;
+    if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+      e.preventDefault();
+      isMousePanning = true;
+      mousePanMoved = false;
+      mousePanLast = rawCanvasCoordsFromClient(e.clientX, e.clientY);
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    isMousePanning = false;
+    mousePanLast = null;
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    if (!state.stage) return;
+    if (isMousePanning && mousePanLast) {
+      const cur = rawCanvasCoordsFromClient(e.clientX, e.clientY);
+      const dx = cur.mx - mousePanLast.mx;
+      const dy = cur.my - mousePanLast.my;
+      if (Math.hypot(dx, dy) > 1.5) mousePanMoved = true;
+      state.cam.panX += dx;
+      state.cam.panY += dy;
+      mousePanLast = cur;
+      clampCamera();
+      return;
+    }
+    const { mx, my } = canvasCoordsFromEvent(e);
+    const hit = pickTileAt(mx, my);
+    if (hit) handleTileHover(hit.x, hit.y);
+  });
+
+  canvas.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!state.stage || !e.touches || e.touches.length === 0) return;
+      e.preventDefault();
+      if (e.touches.length >= 2) {
+        wasMultiTouch = true;
+        touchStartPos = null;
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+        pinchStartZoom = state.cam.zoom;
+        pinchLastMid = rawCanvasCoordsFromClient((t0.clientX + t1.clientX) / 2, (t0.clientY + t1.clientY) / 2);
+        return;
+      }
+      wasMultiTouch = false;
+      touchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      const { mx, my } = canvasCoordsFromEvent(e);
+      const hit = pickTileAt(mx, my);
+      if (hit) handleTileHover(hit.x, hit.y);
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!state.stage || !e.touches || e.touches.length === 0) return;
+      e.preventDefault();
+      if (e.touches.length >= 2) {
+        wasMultiTouch = true;
+        const t0 = e.touches[0];
+        const t1 = e.touches[1];
+        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+        const mid = rawCanvasCoordsFromClient((t0.clientX + t1.clientX) / 2, (t0.clientY + t1.clientY) / 2);
+        if (pinchLastMid) {
+          state.cam.panX += mid.mx - pinchLastMid.mx;
+          state.cam.panY += mid.my - pinchLastMid.my;
+        }
+        pinchLastMid = mid;
+        if (pinchStartDist > 0) {
+          setZoomAt(pinchStartZoom * (dist / pinchStartDist), mid.mx, mid.my);
+        } else {
+          clampCamera();
+        }
+        return;
+      }
+      if (wasMultiTouch) return;
+      const { mx, my } = canvasCoordsFromEvent(e);
+      const hit = pickTileAt(mx, my);
+      if (hit) handleTileHover(hit.x, hit.y);
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener(
+    'touchend',
+    (e) => {
+      if (!state.stage || !e.changedTouches || e.changedTouches.length === 0) return;
+      e.preventDefault();
+      lastTouchEndTime = Date.now();
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+        pinchLastMid = null;
+      }
+      if (wasMultiTouch) {
+        if (e.touches.length === 0) wasMultiTouch = false;
+        touchStartPos = null;
+        return;
+      }
+      const t = e.changedTouches[0];
+      const moved = touchStartPos ? Math.hypot(t.clientX - touchStartPos.x, t.clientY - touchStartPos.y) : 0;
+      touchStartPos = null;
+      if (moved < 12) {
+        const { mx, my } = canvasCoordsFromEvent(e);
+        const hit = pickTileAt(mx, my);
+        if (hit) {
+          handleTileHover(hit.x, hit.y);
+          handleTileConfirm(hit.x, hit.y);
+        }
+      }
+    },
+    { passive: false }
+  );
+
+  canvas.addEventListener('click', (e) => {
+    if (!state.stage) return;
+    if (Date.now() - lastTouchEndTime < 450) return;
+    if (mousePanMoved) {
+      mousePanMoved = false;
+      return;
+    }
+    const { mx, my } = canvasCoordsFromEvent(e);
+    const hit = pickTileAt(mx, my);
+    if (hit) {
+      handleTileHover(hit.x, hit.y);
+      handleTileConfirm(hit.x, hit.y);
+    }
+  });
+
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    handleCancel();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (state.partyModal.open) {
+      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') closePartyModal();
+      return;
+    }
+    if (dom.compendiumOverlay && !dom.compendiumOverlay.classList.contains('hidden')) {
+      if (e.key === 'Escape') dom.compendiumOverlay.classList.add('hidden');
+      return;
+    }
+    if (dom.shrineOverlay && !dom.shrineOverlay.classList.contains('hidden')) {
+      if (e.key === 'Escape') dom.shrineOverlay.classList.add('hidden');
+      return;
+    }
+    if (!dom.helpOverlay.classList.contains('hidden')) {
+      if (e.key === 'Escape') dom.helpOverlay.classList.add('hidden');
+      return;
+    }
+    if (e.key === 'p' || e.key === 'P') {
+      openPartyModal('status');
+      return;
+    }
+    if (!state.stage || state.mode === 'ended') return;
+
+    if (e.key === 'q' || e.key === 'Q') {
+      rotateCamera(-1);
+    } else if (e.key === 'e' || e.key === 'E') {
+      rotateCamera(1);
+    } else if (e.key === '0') {
+      resetCamera();
+      SFX.cursor();
+    } else if (e.key === 'i' || e.key === 'I') {
+      state.showIntents = !state.showIntents;
+      dom.btnIntents.textContent = `Intents: ${state.showIntents ? 'ON' : 'OFF'}`;
+      SFX.cursor();
+    } else if (e.key === 'Escape') {
+      handleCancel();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (state.mode === 'move' || state.mode === 'target') {
+        e.preventDefault();
+        handleTileConfirm(state.hoverTile.x, state.hoverTile.y);
+      }
+    } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'].includes(e.key)) {
+      if (state.mode === 'facing') {
+        const screenDirMap = { w: 0, ArrowUp: 0, d: 1, ArrowRight: 1, s: 2, ArrowDown: 2, a: 3, ArrowLeft: 3 };
+        const sDir = screenDirMap[e.key];
+        if (sDir !== undefined) finishPlayerTurnWithFacing((sDir + state.rot) % 4);
+        return;
+      }
+      let dx = 0;
+      let dy = 0;
+      if (e.key === 'ArrowUp' || e.key === 'w') dy = -1;
+      else if (e.key === 'ArrowDown' || e.key === 's') dy = 1;
+      else if (e.key === 'ArrowLeft' || e.key === 'a') dx = -1;
+      else if (e.key === 'ArrowRight' || e.key === 'd') dx = 1;
+      for (let r = 0; r < state.rot; r++) {
+        const tmp = dx;
+        dx = -dy;
+        dy = tmp;
+      }
+      const nx = Math.max(0, Math.min(GRID_N - 1, state.hoverTile.x + dx));
+      const ny = Math.max(0, Math.min(GRID_N - 1, state.hoverTile.y + dy));
+      handleTileHover(nx, ny);
+      SFX.cursor();
+    }
+  });
+
+  // ---------- Guided Tutorial Stage ----------
+
+  const TUTORIAL_LESSONS = [
+    {
+      badge: 'LESSON 1/6',
+      title: 'Step Movement',
+      desc: 'Click "Step" in your hand dock, then click a highlighted blue tile to move Gunnar toward the Training Dummy.',
+    },
+    {
+      badge: 'LESSON 2/6',
+      title: 'Shift & Fuse Twins',
+      desc: 'Notice two shimmering "Blade Rush" cards in hand! Click ◀ or ▶ on a card to slide them side-by-side and fuse into ★★ Cross Cleave!',
+    },
+    {
+      badge: 'LESSON 3/6',
+      title: 'Strike, Knockback & Intents',
+      desc: 'Strike with ★★ Cross Cleave or shove foes with Shield Bash (Knockback)! Red arcs show enemy Intentions.',
+    },
+    {
+      badge: 'LESSON 4/6',
+      title: 'Class Burn & Elemental Melt',
+      desc: 'Toggle "Burn: OFF" to burn any card for your Job’s unique bonus — or pair Mikkel’s Glacis + Ignis for Thermal Melt!',
+    },
+    {
+      badge: 'LESSON 5/6',
+      title: 'Choose Your Facing',
+      desc: 'Click "Wait / End" and pick a Facing direction to protect your back from +35% backstabs.',
+    },
+    {
+      badge: 'LESSON 6/6',
+      title: 'Clear the Yard (+25◈)',
+      desc: 'Finish off both Training Dummies using everything you learned to claim +25◈ Oathstones!',
+    },
+  ];
+
+  function startUnderpeakDescent(keepExisting = false) {
+    if (!UNDERPEAK_STAGES || UNDERPEAK_STAGES.length === 0) return;
+    if (!keepExisting) {
+      campaign = createDefaultCampaign({
+        seed: `UNDERPEAK-${Date.now().toString(36).toUpperCase()}`,
+        baseEnergy: 3,
+        isRun: true,
+      });
+      const corruptedPool = ['blightFangs', 'rootCrown'];
+      campaign.relics = [corruptedPool[Math.floor(Math.random() * corruptedPool.length)]];
+    }
+    campaign.runActive = false;
+    state.underpeakDepth = 1;
+    dom.titleOverlay.classList.add('hidden');
+    loadUnderpeakDepth(1);
+  }
+
+  function loadUnderpeakDepth(depth) {
+    state.underpeakDepth = depth;
+    const base = UNDERPEAK_STAGES[(depth - 1) % UNDERPEAK_STAGES.length];
+    const mult = 1 + (depth - 1) * 0.14;
+    const cleanTitle = base.title.replace(/^Depth -[IVX0-9]+:\s*/, '');
+    const scaledStage = {
+      ...base,
+      title: `Depth -${depth}: ${cleanTitle}`,
+      buildEnemies() {
+        const list = base.buildEnemies();
+        if (mult > 1) {
+          list.forEach((e) => {
+            e.maxHp = Math.round(e.maxHp * mult);
+            e.hp = e.maxHp;
+            e.atk = Math.round(e.atk * mult);
+            e.mag = Math.round(e.mag * mult);
+          });
+        }
+        return list;
+      },
+    };
+    loadStage(0, depth >= 2, scaledStage);
+  }
+
+  function updateTutorialBanner() {
+    if (!state.isTutorial || !dom.tutorialBanner) return;
+    const lesson = TUTORIAL_LESSONS[Math.min(state.tutorialStep, TUTORIAL_LESSONS.length - 1)];
+    dom.tutStepBadge.textContent = lesson.badge;
+    dom.tutStepTitle.textContent = lesson.title;
+    dom.tutStepDesc.textContent = lesson.desc;
+  }
+
+  function advanceTutorialStep(nextStep) {
+    if (!state.isTutorial || nextStep <= state.tutorialStep) return;
+    state.tutorialStep = nextStep;
+    SFX.buff();
+    updateTutorialBanner();
+  }
+
+  function startTutorial() {
+    campaign = createDefaultCampaign({ baseEnergy: 3 });
+    campaign.runActive = false;
+    loadStage(0, false, TUTORIAL_STAGE);
+  }
+
+  // ---------- FX Studio (VFX Testing & Wiring Lab) ----------
+
+  const FXLAB_EFFECTS = [
+    { id: 'slash', name: 'Slash Arc (Melee)' },
+    { id: 'bash', name: 'Shield / Heavy Bash' },
+    { id: 'arrow', name: 'Arrow / Volley' },
+    { id: 'fire', name: 'Pyre Plume (Ignis/Ignisera/Ignisorn)' },
+    { id: 'bolt', name: 'Ridge Bolt (Fulgur/Fulgurera/Fulgurorn)' },
+    { id: 'ice', name: 'Glacier Mist (Glacis/Glacisera/Glacisorn)' },
+    { id: 'heal', name: 'Hearth Glow (Salve/Salvera/Salvorn)' },
+    { id: 'holy', name: 'Solis Beam (Solis/Solisera/Solisorn)' },
+    { id: 'dark', name: 'Gravis Vortex (Gravis/Gravisera/Gravisorn)' },
+    { id: 'block', name: 'Shield Dome / Parry' },
+    { id: 'buff', name: 'Rimeglass Rune Buff' },
+    { id: 'melt', name: 'Thermal Melt (Fire × Frost)' },
+    { id: 'steam', name: 'Steam Burst (Ice × Fire)' },
+    { id: 'superconduct', name: 'Superconduct (Bolt × Frost/Water)' },
+    { id: 'summon', name: 'Spirit Familiar Summon Pillar' },
+    { id: 'relic', name: 'Relic Trigger Flare' },
+  ];
+
+  const FXLAB_SPRITES = [
+    ...Object.values(JOBS).map((j) => ({ id: j.id, name: `${j.name} (Hero)` })),
+    { id: 'brigand', name: 'Brigand (Enemy)' },
+    { id: 'crossbow', name: 'Crossbowman (Enemy)' },
+    { id: 'darkmage', name: 'Dark Mage (Enemy)' },
+    { id: 'skeleton', name: 'Skeleton (Enemy)' },
+    { id: 'duskknight', name: 'Dusk Knight (Boss)' },
+  ];
+
+  function initFxLabControls() {
+    if (!dom.fxlabFx) return;
+    dom.fxlabFx.innerHTML = FXLAB_EFFECTS.map((e) => `<option value="${e.id}">${e.name}</option>`).join('');
+    dom.fxlabSprite.innerHTML = FXLAB_SPRITES.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
+  }
+
+  function openFxLab() {
+    state.isFxLab = true;
+    state.isTutorial = false;
+    state.stage = STAGES[0];
+    state.grid = state.stage.grid;
+    state.props = state.isTutorial
+      ? state.stage.props.map((p) => ({ ...p, collected: false }))
+      : generateProceduralProps(state.stage, rand);
+    state.rot = 0;
+    state.rotAngle = 0;
+    state.rotTargetAngle = 0;
+    resetCamera();
+    if (vfx3d.setWeather) {
+      const sid = state.stage.id || '';
+      const wKind =
+        sid === 'volcanicForge' || sid.startsWith('underpeak') || state.underpeakDepth > 0
+          ? 'embers'
+          : sid === 'sunkenAqueduct'
+          ? 'rain'
+          : sid === 'astralSpire'
+          ? 'astral'
+          : 'snow';
+      vfx3d.setWeather(wKind);
+    }
+    vfx3d.clear();
+
+    const casterJob = dom.fxlabSprite.value || 'blackmage';
+    const caster = {
+      id: 'fx_caster',
+      name: 'Caster',
+      job: casterJob,
+      jobTitle: casterJob,
+      team: 'player',
+      x: 4,
+      y: 4,
+      drawX: 4,
+      drawY: 4,
+      facing: 1,
+      hp: 100,
+      maxHp: 100,
+      block: 0,
+      parry: 0,
+      arcaneCharge: 0,
+      ct: 0,
+      pose: 'front0',
+      lungeX: 0,
+      lungeY: 0,
+      flashTimer: 0,
+      buffs: {},
+      ko: false,
+      crystallized: false,
+    };
+    const dummy = {
+      id: 'fx_dummy',
+      name: 'Target Dummy',
+      job: 'duskknight',
+      jobTitle: 'Target',
+      team: 'enemy',
+      x: 6,
+      y: 4,
+      drawX: 6,
+      drawY: 4,
+      facing: 3,
+      hp: 200,
+      maxHp: 200,
+      block: 0,
+      parry: 0,
+      arcaneCharge: 0,
+      ct: 0,
+      pose: 'front0',
+      lungeX: 0,
+      lungeY: 0,
+      flashTimer: 0,
+      buffs: {},
+      ko: false,
+      crystallized: false,
+    };
+
+    state.units = [caster, dummy];
+    state.activeUnit = caster;
+    state.fxLabTarget = { x: 6, y: 4 };
+    state.hoverTile = { x: 6, y: 4 };
+    state.rot = 0;
+    state.mode = 'idle';
+    state.moveTiles.clear();
+    state.targetTiles.clear();
+    state.aoeTiles.clear();
+
+    dom.titleOverlay.classList.add('hidden');
+    dom.runOverlay.classList.add('hidden');
+    dom.endOverlay.classList.add('hidden');
+    dom.topHud.classList.add('hidden');
+    dom.combatLog.classList.add('hidden');
+    dom.activeCard.classList.add('hidden');
+    dom.forecastCard.classList.add('hidden');
+    dom.tutorialBanner.classList.add('hidden');
+    hideBattleControls();
+    dom.fxLabPanel.classList.remove('hidden');
+    SFX.confirm();
+  }
+
+  function closeFxLab() {
+    state.isFxLab = false;
+    state.stage = null;
+    vfx3d.clear();
+    dom.fxLabPanel.classList.add('hidden');
+    dom.titleOverlay.classList.remove('hidden');
+    if (SFX.startMusic) SFX.startMusic('hub');
+    refreshHubUI();
+    SFX.cancel();
+  }
+
+  function triggerFxLab(tx = state.fxLabTarget.x, ty = state.fxLabTarget.y) {
+    if (!state.isFxLab) return;
+    const fx = dom.fxlabFx.value || 'fire';
+    const rank = Number(dom.fxlabRank.value || 1);
+    const aoe = Number(dom.fxlabAoe.value || 0);
+    const caster = state.units[0];
+    const dummy = state.units[1];
+    if (dummy && (tx !== caster.x || ty !== caster.y)) {
+      dummy.x = tx;
+      dummy.y = ty;
+      dummy.drawX = tx;
+      dummy.drawY = ty;
+      dummy.flashTimer = 14;
+    }
+
+    const casterPt = tileToScreen(caster.x, caster.y, getTile(caster.x, caster.y)?.height || 0);
+    const aoeSet = computeAoeTiles(tx, ty, aoe);
+    const screenPts = [...aoeSet].map((k) => {
+      const [ax, ay] = k.split(',').map(Number);
+      return tileToScreen(ax, ay, getTile(ax, ay)?.height || 0);
+    });
+
+    if (fx === 'fire') SFX.fire();
+    else if (fx === 'bolt') SFX.bolt();
+    else if (fx === 'ice') SFX.ice();
+    else if (fx === 'heal' || fx === 'holy') SFX.heal();
+    else if (fx === 'buff' || fx === 'block') SFX.buff();
+    else if (fx === 'arrow') SFX.bow();
+    else SFX.sword();
+
+    vfx3d.spawnSpell(fx, screenPts, casterPt, rank);
+    spawnVfx(fx, tx, ty, aoe);
+    if (rank >= 3) {
+      state.shakeTimer = 11;
+      vfx3d.triggerHitStop(4);
+    } else if (rank === 2) {
+      state.shakeTimer = 6;
+    }
+    if (dummy) {
+      spawnPopup(dummy, `${'★'.repeat(rank)} ${fx.toUpperCase()}`, '#ffe45e', -6);
+    }
+  }
+
+  // ---------- Wire UI ----------
+
+  dom.btnStepMove.addEventListener('click', startStepMoveMode);
+  dom.btnBurnMode.addEventListener('click', () => {
+    if (state.mode !== 'hand' || state.cardAnimLock) return;
+    state.burnMode = !state.burnMode;
+    SFX.cursor();
+    renderHandDock();
+  });
+  dom.btnBagUse.addEventListener('click', () => {
+    if (state.mode !== 'hand' || state.cardAnimLock) return;
+    SFX.confirm();
+    openBagSubMenu();
+  });
+  dom.btnEndTurn.addEventListener('click', openFacingPicker);
+  dom.btnSubBack.addEventListener('click', () => {
+    SFX.cancel();
+    dom.subMenu.classList.add('hidden');
+  });
+  dom.btnCancelMode.addEventListener('click', handleCancel);
+
+  dom.facingPicker.addEventListener('click', (e) => {
+    if (state.mode !== 'facing') return;
+    const btn = e.target.closest('.face-btn');
+    if (!btn) return;
+    const dirMap = { 0: 3, 1: 0, 3: 2, 2: 1 };
+    finishPlayerTurnWithFacing((dirMap[Number(btn.dataset.dir)] + state.rot) % 4);
+  });
+
+  dom.btnRotL.addEventListener('click', () => rotateCamera(-1));
+  dom.btnRotR.addEventListener('click', () => rotateCamera(1));
+  if (dom.btnZoomReset) {
+    dom.btnZoomReset.addEventListener('click', () => {
+      resetCamera();
+      SFX.cursor();
+    });
+  }
+  dom.btnSpeed.addEventListener('click', () => {
+    state.speedMult = state.speedMult === 1 ? 2 : 1;
+    dom.btnSpeed.textContent = `${state.speedMult}x`;
+    SFX.cursor();
+  });
+  dom.btnIntents.addEventListener('click', () => {
+    state.showIntents = !state.showIntents;
+    dom.btnIntents.textContent = `Intents: ${state.showIntents ? 'ON' : 'OFF'}`;
+    SFX.cursor();
+  });
+
+  dom.btnPartyHud.addEventListener('click', () => { SFX.confirm(); openPartyModal('status'); });
+  dom.btnTitleParty.addEventListener('click', () => { SFX.confirm(); openPartyModal('jobs'); });
+  dom.btnRunParty.addEventListener('click', () => { SFX.confirm(); openPartyModal('jobs'); });
+  dom.btnEndParty.addEventListener('click', () => { SFX.confirm(); openPartyModal('jobs'); });
+  dom.btnCloseParty.addEventListener('click', () => { SFX.cancel(); closePartyModal(); });
+
+  document.querySelectorAll('.tab-btn').forEach((tb) => {
+    tb.addEventListener('click', () => {
+      SFX.cursor();
+      state.partyModal.tab = tb.dataset.tab;
+      renderPartyModal();
+    });
+  });
+
+  dom.btnStartRun.addEventListener('click', () => {
+    SFX.confirm();
+    startNewRun({ isDaily: false, ascension: Number(dom.hubAscension?.value || 0) });
+  });
+  if (dom.btnResumeRun) {
+    dom.btnResumeRun.addEventListener('click', () => {
+      SFX.confirm();
+      resumeSavedRun();
+    });
+  }
+  if (dom.btnDailyClimb) {
+    dom.btnDailyClimb.addEventListener('click', () => {
+      SFX.confirm();
+      startNewRun({ isDaily: true });
+    });
+  }
+  if (dom.btnOpenCompendium) {
+    dom.btnOpenCompendium.addEventListener('click', openCompendiumModal);
+  }
+  if (dom.btnCloseCompendium) {
+    dom.btnCloseCompendium.addEventListener('click', () => {
+      SFX.cancel();
+      dom.compendiumOverlay.classList.add('hidden');
+    });
+  }
+  if (dom.btnOpenShrine) {
+    dom.btnOpenShrine.addEventListener('click', openHeroShrineModal);
+  }
+  if (dom.btnCloseShrine) {
+    dom.btnCloseShrine.addEventListener('click', () => {
+      SFX.cancel();
+      dom.shrineOverlay.classList.add('hidden');
+    });
+  }
+  if (dom.btnStartTutorial) {
+    dom.btnStartTutorial.addEventListener('click', () => {
+      SFX.confirm();
+      state.underpeakDepth = 0;
+      startTutorial();
+    });
+  }
+  if (dom.btnUnderpeakDescent) {
+    dom.btnUnderpeakDescent.addEventListener('click', () => {
+      SFX.relicUnlock();
+      startUnderpeakDescent(false);
+    });
+  }
+  if (dom.btnExitTutorial) {
+    dom.btnExitTutorial.addEventListener('click', () => {
+      SFX.cancel();
+      state.isTutorial = false;
+      state.stage = null;
+      dom.tutorialBanner.classList.add('hidden');
+      dom.topHud.classList.add('hidden');
+      dom.combatLog.classList.add('hidden');
+      dom.activeCard.classList.add('hidden');
+      dom.forecastCard.classList.add('hidden');
+      hideBattleControls();
+      dom.titleOverlay.classList.remove('hidden');
+    if (SFX.startMusic) SFX.startMusic('hub');
+      refreshHubUI();
+    });
+  }
+  if (dom.btnOpenFxlab) {
+    dom.btnOpenFxlab.addEventListener('click', openFxLab);
+  }
+  if (dom.btnFxlabExit) {
+    dom.btnFxlabExit.addEventListener('click', closeFxLab);
+  }
+  if (dom.btnFxlabTrigger) {
+    dom.btnFxlabTrigger.addEventListener('click', () => triggerFxLab());
+  }
+  if (dom.fxlabSprite) {
+    dom.fxlabSprite.addEventListener('change', () => {
+      if (state.isFxLab && state.units[0]) {
+        state.units[0].job = dom.fxlabSprite.value;
+        SFX.cursor();
+      }
+    });
+  }
+  if (dom.fxlabPose) {
+    dom.fxlabPose.addEventListener('change', () => {
+      if (state.isFxLab && state.units[0]) {
+        const p = dom.fxlabPose.value;
+        state.units[0].pose = p === 'attack' || p === 'cast' ? 'attack' : 'front0';
+        state.units[0].ko = false;
+        if (p === 'hurt') state.units[0].flashTimer = 18;
+        SFX.cursor();
+      }
+    });
+  }
+  dom.btnRunExit.addEventListener('click', () => {
+    SFX.cancel();
+    dom.runOverlay.classList.add('hidden');
+    dom.titleOverlay.classList.remove('hidden');
+    if (SFX.startMusic) SFX.startMusic('hub');
+    refreshHubUI();
+  });
+  dom.btnSkipDraft.addEventListener('click', () => {
+    campaign.gil += 25;
+    SFX.confirm();
+    finishDraftAndContinueRun();
+  });
+
+  dom.btnSfx.addEventListener('click', () => {
+    const muted = SFX.toggleMute();
+    dom.btnSfx.textContent = muted ? 'SFX: OFF' : 'SFX: ON';
+    if (muted) dom.btnMusic.textContent = 'BGM: OFF';
+  });
+  dom.btnMusic.addEventListener('click', () => {
+    const on = SFX.toggleMusic();
+    dom.btnMusic.textContent = on ? 'BGM: ON' : 'BGM: OFF';
+  });
+  dom.btnHelp.addEventListener('click', () => { SFX.cursor(); dom.helpOverlay.classList.remove('hidden'); });
+  dom.btnCloseHelp.addEventListener('click', () => { SFX.confirm(); dom.helpOverlay.classList.add('hidden'); });
+
+  document.querySelectorAll('.stage-btn[data-stage]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      campaign.runActive = false;
+      state.underpeakDepth = 0;
+      SFX.confirm();
+      loadStage(Number(btn.dataset.stage), false);
+    });
+  });
+
+  dom.btnNextStage.addEventListener('click', () => {
+    SFX.confirm();
+    if (state.underpeakDepth > 0) {
+      loadUnderpeakDepth(state.underpeakDepth + 1);
+    } else {
+      loadStage(state.stageIndex + 1, false);
+    }
+  });
+  dom.btnReplay.addEventListener('click', () => {
+    SFX.confirm();
+    if (state.underpeakDepth > 0) {
+      loadUnderpeakDepth(state.underpeakDepth);
+    } else {
+      loadStage(state.stageIndex, state.isEliteBattle);
+    }
+  });
+  dom.btnToTitle.addEventListener('click', () => {
+    SFX.cancel();
+    dom.endOverlay.classList.add('hidden');
+    dom.topHud.classList.add('hidden');
+    dom.combatLog.classList.add('hidden');
+    dom.activeCard.classList.add('hidden');
+    dom.forecastCard.classList.add('hidden');
+    dom.tutorialBanner.classList.add('hidden');
+    dom.fxLabPanel.classList.add('hidden');
+    hideBattleControls();
+    state.stage = null;
+    state.isTutorial = false;
+    state.isFxLab = false;
+    state.underpeakDepth = 0;
+    dom.titleOverlay.classList.remove('hidden');
+    if (SFX.startMusic) SFX.startMusic('hub');
+    refreshHubUI();
+  });
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  initFxLabControls();
+  refreshHubUI();
+  requestAnimationFrame(renderFrame);
+})();

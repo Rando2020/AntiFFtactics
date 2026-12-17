@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0d1324" />
+  <link rel="manifest" href="manifest.json" />
+  <title>CAIRNBOUND — Alpine Tactical Deckbuilder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="stage-frame">
+      <canvas id="battle-canvas" width="640" height="360"></canvas>
+      <canvas id="vfx-canvas" width="640" height="360"></canvas>
+    </div>
+
+    <!-- Top HUD: Turn Order & Controls -->
+    <div id="top-hud" class="hidden">
+      <div id="turn-order-wrap" class="fft-panel">
+        <div class="panel-label">TURN ORDER</div>
+        <div id="turn-order"></div>
+      </div>
+
+      <div id="top-right-wrap">
+        <div id="stage-badge" class="fft-panel">
+          <span id="stage-name">Tier I: Lowbridge Crossing</span>
+          <span id="turn-banner"></span>
+          <span id="combo-chain-badge" class="combo-chain-badge hidden">CHAIN ×2</span>
+        </div>
+        <div id="relic-bar" class="relic-bar hidden"></div>
+        <div id="toolbar" class="fft-panel">
+          <button id="btn-rot-l" title="Rotate Camera Left (Q)">⟲ Q</button>
+          <button id="btn-rot-r" title="Rotate Camera Right (E)">E ⟳</button>
+          <button id="btn-zoom-reset" title="Reset Camera Zoom &amp; Pan (0)">🔍 100%</button>
+          <button id="btn-speed" title="Toggle Animation Speed">1x</button>
+          <button id="btn-intents" title="Toggle Enemy Intention Overlay (I)">Intents: ON</button>
+          <button id="btn-party-hud" title="Inspect Unit Status, Decks & Bag (P)">Status / Deck</button>
+          <button id="btn-sfx" title="Toggle Sound Effects">SFX: ON</button>
+          <button id="btn-music" title="Toggle Battle Theme">BGM: OFF</button>
+          <button id="btn-help" title="Controls & Tactical Guide">?</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Combat Log -->
+    <div id="combat-log" class="fft-panel hidden"></div>
+
+    <!-- Guided Tutorial Banner -->
+    <div id="tutorial-banner" class="fft-panel hidden">
+      <div class="tut-head">
+        <span class="tut-badge" id="tut-step-badge">LESSON 1/5</span>
+        <strong id="tut-step-title">Move Into Position</strong>
+        <button id="btn-exit-tutorial" class="secondary-btn tut-exit">Exit Tutorial</button>
+      </div>
+      <div id="tut-step-desc" class="tut-desc"></div>
+    </div>
+
+    <!-- Classic Tactics Skill/Spell Cast Callout Banner -->
+    <div id="cast-callout" class="fft-panel hidden"></div>
+
+    <!-- Pre-Battle Story Banter Toast -->
+    <div id="banter-toast" class="fft-panel hidden" title="Click to dismiss"></div>
+
+    <!-- FX Studio / VFX Lab Dock -->
+    <div id="fx-lab-panel" class="fft-panel hidden">
+      <div class="fxlab-header">
+        <div>
+          <strong>✨ FX STUDIO — VFX TESTING &amp; WIRING LAB</strong>
+          <span class="party-note">Click any tile or press Trigger FX to test 3D VFX, hit-stop, and SFX live.</span>
+        </div>
+        <button id="btn-fxlab-exit" class="secondary-btn">Exit FX Studio</button>
+      </div>
+      <div class="fxlab-controls">
+        <label>Effect
+          <select id="fxlab-fx"></select>
+        </label>
+        <label>Rank
+          <select id="fxlab-rank">
+            <option value="1">★ Rank I</option>
+            <option value="2">★★ Rank II</option>
+            <option value="3">★★★ Rank III</option>
+          </select>
+        </label>
+        <label>AoE
+          <select id="fxlab-aoe">
+            <option value="0">Single Tile</option>
+            <option value="1">Cross (+)</option>
+            <option value="2">3×3 Diamond</option>
+          </select>
+        </label>
+        <label>Caster Sprite
+          <select id="fxlab-sprite"></select>
+        </label>
+        <label>Pose
+          <select id="fxlab-pose">
+            <option value="idle">Idle</option>
+            <option value="attack">Attack</option>
+            <option value="cast">Cast</option>
+            <option value="hurt">Hurt</option>
+          </select>
+        </label>
+        <button id="btn-fxlab-trigger" class="primary-btn">▶ Trigger FX</button>
+      </div>
+    </div>
+
+    <!-- Bottom-Left: Active Unit Card -->
+    <div id="active-card" class="fft-panel unit-card hidden">
+      <div class="card-header">
+        <img id="act-portrait" class="portrait" alt="" />
+        <div class="card-title">
+          <div class="unit-name" id="act-name">—</div>
+          <div class="unit-job" id="act-job">—</div>
+          <div class="buff-row" id="act-buffs"></div>
+        </div>
+      </div>
+      <div class="stat-bars">
+        <div class="bar-row">
+          <span>HP</span>
+          <div class="bar-track"><div id="act-hp-fill" class="bar-fill hp"></div></div>
+          <span id="act-hp-text" class="bar-num">0/0</span>
+        </div>
+        <div class="bar-row">
+          <span>BLK</span>
+          <div class="bar-track"><div id="act-blk-fill" class="bar-fill blk"></div></div>
+          <span id="act-blk-text" class="bar-num">0</span>
+        </div>
+        <div class="bar-row">
+          <span>CT</span>
+          <div class="bar-track"><div id="act-ct-fill" class="bar-fill ct"></div></div>
+          <span id="act-ct-text" class="bar-num">0</span>
+        </div>
+      </div>
+      <div class="mini-stats" id="act-mini-stats"></div>
+      <div id="act-innate-pill" class="innate-pill hidden"></div>
+    </div>
+
+    <!-- Slay-the-Spire × FFT Card Hand Tray (Bottom Center) -->
+    <div id="hand-dock" class="hidden">
+      <div id="hand-controls" class="fft-panel">
+        <div class="energy-orb" title="Energy available this turn">
+          <span id="energy-num">3</span><small>/<span id="energy-max">3</span></small>
+        </div>
+        <div class="pile-badge" title="Draw / Discard Pile">
+          <div>Draw: <b id="draw-count">0</b></div>
+          <div>Disc: <b id="discard-count">0</b></div>
+        </div>
+        <button id="btn-step-move" class="dock-btn" title="Move using remaining step allowance">Step (<span id="step-left">2</span>)</button>
+        <button id="btn-burn-mode" class="dock-btn" title="Burn next clicked card into +2 Move & +5 Block instead of playing it">Burn: OFF</button>
+        <span id="shift-badge" class="pile-badge" title="Use ◀ ▶ on cards to slide &amp; merge twins (1 Free/turn, then 1 EN)">Shift: <b id="shift-left">1</b></span>
+        <button id="btn-bag-use" class="dock-btn" title="Use a consumable item (1 Energy)">Bag</button>
+        <button id="btn-end-turn" class="dock-btn primary-btn">Wait / End</button>
+      </div>
+      <div id="hand-cards"></div>
+    </div>
+
+    <!-- Bag Submenu (during battle) -->
+    <div id="sub-menu" class="fft-panel menu-box hidden">
+      <div class="menu-title" id="sub-menu-title">INVENTORY BAG (1 EN)</div>
+      <div id="sub-menu-list"></div>
+      <button class="cmd-btn back-btn" id="btn-sub-back">Back (Esc)</button>
+    </div>
+
+    <!-- Action Prompt Banner -->
+    <div id="action-banner" class="fft-panel hidden">
+      <span id="action-banner-text">Select a highlighted tile</span>
+      <button id="btn-cancel-mode">Cancel (Esc)</button>
+    </div>
+
+    <!-- Facing Picker -->
+    <div id="facing-picker" class="fft-panel hidden">
+      <div class="menu-title">CHOOSE FACING</div>
+      <div class="facing-grid">
+        <button class="face-btn" data-dir="0" title="Face Up-Left">↖</button>
+        <button class="face-btn" data-dir="1" title="Face Up-Right">↗</button>
+        <button class="face-btn" data-dir="3" title="Face Down-Left">↙</button>
+        <button class="face-btn" data-dir="2" title="Face Down-Right">↘</button>
+      </div>
+      <div class="facing-hint">Guard your back from +35% backstabs!</div>
+    </div>
+
+    <!-- Bottom-Right: Hovered Tile / Target Forecast Card -->
+    <div id="forecast-card" class="fft-panel unit-card hidden">
+      <div id="tile-info-row" class="tile-info"></div>
+      <div id="target-unit-section" class="hidden">
+        <div class="card-header">
+          <img id="tgt-portrait" class="portrait" alt="" />
+          <div class="card-title">
+            <div class="unit-name" id="tgt-name">—</div>
+            <div class="unit-job" id="tgt-job">—</div>
+            <div class="buff-row" id="tgt-buffs"></div>
+          </div>
+        </div>
+        <div class="stat-bars">
+          <div class="bar-row">
+            <span>HP</span>
+            <div class="bar-track">
+              <div id="tgt-hp-preview" class="bar-fill hp-preview"></div>
+              <div id="tgt-hp-fill" class="bar-fill hp"></div>
+            </div>
+            <span id="tgt-hp-text" class="bar-num">0/0</span>
+          </div>
+          <div class="bar-row">
+            <span>BLK</span>
+            <div class="bar-track"><div id="tgt-blk-fill" class="bar-fill blk"></div></div>
+            <span id="tgt-blk-text" class="bar-num">0</span>
+          </div>
+        </div>
+        <div id="passive-readout" class="passive-readout hidden"></div>
+        <div id="intent-readout" class="intent-readout hidden"></div>
+        <div id="forecast-box" class="forecast-box hidden">
+          <div class="forecast-main">
+            <span id="fc-label">DMG</span>
+            <strong id="fc-dmg">24</strong>
+            <span class="fc-sep">•</span>
+            <span id="fc-hit">95% HIT</span>
+          </div>
+          <div id="fc-tags" class="fc-tags"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Outpost Hub / Mode Select Overlay -->
+    <div id="title-overlay" class="modal-backdrop">
+      <div class="fft-panel title-box hub-box">
+        <div class="crest">✦ ⚔ ASHWOOD CAMP ⚔ ✦</div>
+        <h1>CAIRNBOUND</h1>
+        <p class="subtitle">Alpine Tactical Roguelike Deckbuilder • Ascend Mount Varde</p>
+        <div id="hub-meta-bar" class="hub-meta-bar"></div>
+        <div id="hub-bark-strip" class="hub-bark-strip" title="Click to hear another warband member"></div>
+
+        <div class="hub-grid">
+          <div class="hub-col">
+            <div class="hub-col-title">MOUNT VARDE TRAILHEAD</div>
+            <button id="btn-resume-run" class="stage-btn resume-highlight hidden">
+              <strong>↻ Resume Saved Climb</strong>
+              <span id="resume-run-meta">Continue from your last tier</span>
+            </button>
+            <div class="expedition-row">
+              <button id="btn-start-run" class="stage-btn run-highlight" style="flex:1;">
+                <strong>✦ Start Mount Varde Climb (5-Node Run)</strong>
+                <span>Starts at 2 EN → unlocks 3 EN on Upper Ridge • Drafts, Shrines &amp; Boss</span>
+              </button>
+              <label class="asc-picker" title="Ascension increases enemy HP/ATK and rewards">
+                <span>ASC</span>
+                <select id="hub-ascension">
+                  <option value="0">0</option>
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="5">5</option>
+                </select>
+              </label>
+            </div>
+            <button id="btn-daily-climb" class="stage-btn daily-highlight">
+              <strong>☀ Daily Seeded Climb</strong>
+              <span id="daily-climb-meta">Loading daily seed &amp; mutator...</span>
+            </button>
+            <button id="btn-underpeak-descent" class="stage-btn underpeak-btn">
+              <strong>▼ Underpeak Descent (Endless Depth)</strong>
+              <span>As Above, As Below — battle Rootfiends &amp; Ashwraiths for Corrupted Relics &amp; Oathstones</span>
+            </button>
+            <div class="skirmish-row">
+              <button class="stage-btn mini-stage" data-stage="0"><strong>I. Lowbridge</strong><span>Moat</span></button>
+              <button class="stage-btn mini-stage" data-stage="1"><strong>II. Rimeglass</strong><span>Steps</span></button>
+              <button class="stage-btn mini-stage" data-stage="2"><strong>III. Twinspan</strong><span>Hold</span></button>
+              <button class="stage-btn mini-stage" data-stage="3"><strong>IV. Foundry</strong><span>Cliffs 🔥</span></button>
+              <button class="stage-btn mini-stage" data-stage="4"><strong>V. Meltwater</strong><span>Sluice ⚡</span></button>
+              <button class="stage-btn mini-stage" data-stage="5"><strong>VI. Solstice</strong><span>Crown ✦</span></button>
+            </div>
+          </div>
+
+          <div class="hub-col">
+            <div class="hub-col-title">ASHWOOD CAMP STATIONS</div>
+            <button id="btn-open-shrine" class="stage-btn station-btn neon-shrine-btn">
+              <strong>◈ Hearth Shrine (Innate Passives) <span id="hub-shrine-badge" class="neon-ready-badge hidden">UPGRADE READY</span></strong>
+              <span>Spend permanent Oathstones (◈) to unlock Tier I–III rule-breaking passives</span>
+            </button>
+            <button id="btn-title-party" class="stage-btn station-btn">
+              <strong>⚔ Warband Hall &amp; Venn Tree</strong>
+              <span>12 Classes, Cross-Job Prisms, Renown Passives, Class Burns &amp; Downfalls</span>
+            </button>
+            <button id="btn-start-tutorial" class="stage-btn station-btn">
+              <strong>🎓 Ashwood Training Yard (Tutorial) <span id="hub-tut-badge" class="tut-new-badge">START HERE</span></strong>
+              <span>6-Lesson Guided Yard (+25◈ Oathstones): Move, Shift &amp; Fuse, Knockback, Melt, Burn &amp; Facing</span>
+            </button>
+            <button id="btn-open-compendium" class="stage-btn station-btn">
+              <strong>📖 Trail Compendium &amp; Climb Log</strong>
+              <span>16 Run Relics, Elemental Combo Chart (Thaw / Steam / Arc) &amp; Past Climbs</span>
+            </button>
+            <button id="btn-open-fxlab" class="stage-btn station-btn">
+              <strong>✨ FX Studio (VFX Testing Lab)</strong>
+              <span>Preview 3D spells, Ranks I–III, AoE patterns, sprites &amp; poses</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="controls-mini">
+          <span><b>Shift (◀ ▶)</b> Merge Twins → ★★/★★★</span>
+          <span><b>Class Burn</b> Unique per Job</span>
+          <span><b>Q / E</b> Rotate Map</span>
+          <span><b>I</b> Intents</span>
+          <span><b>P</b> Status &amp; Deck</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Roguelike Run Map / Shrine / Shop Modal -->
+    <div id="run-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel run-box">
+        <div class="party-header">
+          <div>
+            <h2>MOUNT VARDE CLIMB MAP</h2>
+            <div id="run-summary" class="party-note">Hacksilver: 120 • Node 1/5</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-run-party" class="secondary-btn">Jobs, Decks &amp; Gear</button>
+            <button id="btn-run-exit" class="secondary-btn">Title</button>
+          </div>
+        </div>
+        <div id="run-track" class="run-track"></div>
+        <div id="run-node-panel" class="run-node-panel"></div>
+      </div>
+    </div>
+
+    <!-- Post-Battle Card Draft Modal -->
+    <div id="draft-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel draft-box">
+        <div class="crest">✦ SPOILS OF BATTLE ✦</div>
+        <h2>DRAFT A CARD FOR YOUR SQUAD</h2>
+        <div id="draft-shard-banner" class="shard-banner hidden"></div>
+        <p class="party-note">Pick which hero receives the new card (stacking extra copies or upgraded + cards!):</p>
+        <div id="draft-hero-row" class="draft-hero-row"></div>
+        <div id="draft-cards-row" class="draft-cards-row"></div>
+        <button id="btn-skip-draft" class="secondary-btn">Skip Draft (+25 Hacksilver)</button>
+      </div>
+    </div>
+
+    <!-- Run Relic Draft Modal -->
+    <div id="relic-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel draft-box neon-modal">
+        <div class="crest" style="color:#00f0ff;">◈ RUN RELIC FOUND ◈</div>
+        <h2>CHOOSE A RUN-BREAKING RELIC</h2>
+        <p class="party-note">Relics empower your warband's passives for the rest of this Mount Varde climb:</p>
+        <div id="relic-choices-row" class="relic-choices-row"></div>
+      </div>
+    </div>
+
+    <!-- Node 0 Opening Boon Modal -->
+    <div id="boon-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel draft-box neon-modal">
+        <div class="crest" style="color:#ffe45e;">✦ MOUNT VARDE TRAILHEAD — NODE 0 BOON ✦</div>
+        <h2>CHOOSE YOUR OPENING BOON</h2>
+        <p class="party-note">Claim 1 of 3 run-defining blessings before marching into Lowbridge Crossing:</p>
+        <div id="boon-choices-row" class="relic-choices-row"></div>
+      </div>
+    </div>
+
+    <!-- Ashwood Hearth Shrine (Permanent Innate Passive Upgrades) -->
+    <div id="shrine-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel party-box neon-modal">
+        <div class="party-header">
+          <div>
+            <h2 style="color:#00f0ff;">◈ HEARTH SHRINE — INNATE PASSIVE AWAKENING</h2>
+            <div id="shrine-shard-total" class="party-note">Permanent Oathstones: 40 ◈</div>
+          </div>
+          <button id="btn-close-shrine" class="secondary-btn">Close (Esc)</button>
+        </div>
+        <div id="shrine-hero-grid" class="shrine-hero-grid"></div>
+      </div>
+    </div>
+
+    <!-- Party, Jobs, Status, Decks & Inventory Modal -->
+    <div id="party-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel party-box">
+        <div class="party-header">
+          <div>
+            <h2>WAR ROOM — STATUS, JOBS, DECKS &amp; BAG</h2>
+            <div id="party-mode-note" class="party-note">Configure jobs, inspect decks, upgrade cards (+), and equip gear.</div>
+          </div>
+          <button id="btn-close-party" class="secondary-btn">Close (Esc)</button>
+        </div>
+        <div class="party-body">
+          <div class="party-roster-col">
+            <div class="panel-label" id="roster-col-label">PARTY ROSTER</div>
+            <div id="party-roster-list"></div>
+          </div>
+          <div class="party-detail-col">
+            <div class="party-tabs">
+              <button class="tab-btn active" data-tab="status">Status &amp; Gear</button>
+              <button class="tab-btn" data-tab="jobs">Jobs &amp; Deck</button>
+              <button class="tab-btn" data-tab="inventory">Inventory Bag</button>
+            </div>
+            <div id="party-tab-content"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compendium & Run History Modal -->
+    <div id="compendium-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel party-box neon-modal">
+        <div class="party-header">
+          <div>
+            <h2 style="color:#d946ff;">📖 TRAIL COMPENDIUM &amp; CLIMB LOG</h2>
+            <div class="party-note">Master Elemental Combos, Knockback Physics, and 14 Run Relics for +5◈ Mastery Oathstones!</div>
+          </div>
+          <button id="btn-close-compendium" class="secondary-btn">Close (Esc)</button>
+        </div>
+        <div id="compendium-body" class="compendium-body"></div>
+      </div>
+    </div>
+
+    <!-- Help Modal -->
+    <div id="help-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel help-box">
+        <h2>TACTICAL DECKBUILDER MANUAL</h2>
+        <ul>
+          <li><b>Card Merging (Reverse: 1999 Style):</b> Adjacent matching cards in hand auto-merge into <b>★★ Rank II</b> (e.g. Glacis → Glacisera, Hamstring → Twin Pin) and <b>★★★ Rank III</b> (Glacisorn, Snow Barrage) with wider AoE, bonus hits &amp; 3D VFX!</li>
+          <li><b>Free Shift (◀ ▶):</b> Slide any card left or right (1 Free per turn, then 1 Energy) to line up matching cards and trigger merges—or play the middle card so neighbors snap together!</li>
+          <li><b>No Dead Hands (Burn):</b> Toggle <b>Burn</b> to turn any card into <b>+2 Move &amp; +5 Block</b>.</li>
+          <li><b>Enemy Decks &amp; Passives:</b> Enemies draw and merge cards too, with passives (like <i>Storm Draft</i> or <i>Frostbound Oath</i>) and telegraphed Intentions (<b>I</b>).</li>
+        </ul>
+        <button id="btn-close-help" class="primary-btn">Return</button>
+      </div>
+    </div>
+
+    <!-- Victory / Defeat Modal -->
+    <div id="end-overlay" class="modal-backdrop hidden">
+      <div class="fft-panel end-box">
+        <div id="end-crest" class="crest">✦ VICTORY ✦</div>
+        <h2 id="end-title">BATTLE COMPLETE</h2>
+        <p id="end-desc"></p>
+        <div id="end-stats" class="end-stats"></div>
+        <div class="end-actions">
+          <button id="btn-next-stage" class="primary-btn hidden">Continue →</button>
+          <button id="btn-end-party" class="secondary-btn">Jobs &amp; Gear</button>
+          <button id="btn-replay" class="primary-btn">Replay</button>
+          <button id="btn-to-title" class="secondary-btn">Title</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="sprites.js"></script>
+  <script src="diorama-assets.js"></script>
+  <script src="vfx3d.js"></script>
+  <script src="meta.js"></script>
+  <script src="maps.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
