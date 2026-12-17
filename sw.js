@@ -12,7 +12,6 @@ const PRECACHE_URLS = [
   './game.js',
   './manifest.json',
   './assets/icons/relics_watercolor.png',
-  './assets/ui/ashwood_council_hall.png',
 ];
 
 self.addEventListener('install', (event) => {

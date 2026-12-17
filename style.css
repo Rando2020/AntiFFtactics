@@ -4464,35 +4464,8 @@ button:disabled {
 }
 
 
-/* CAIRNBOUND: hand-illustrated relics and the Ashwood council hall */
-#title-overlay {
-  background: linear-gradient(90deg, rgba(6,10,17,.12), rgba(6,10,17,.32) 50%, rgba(6,10,17,.12)),
-    url('./assets/ui/ashwood_council_hall.png') center / cover no-repeat;
-  background-color: #0c1220;
-  backdrop-filter: none;
-}
-#title-overlay .hub-box {
-  background: linear-gradient(180deg, rgba(17,23,31,.93), rgba(13,18,26,.96));
-  border: 1px solid #a77b48;
-  box-shadow: inset 0 0 0 2px rgba(222,177,99,.12), 0 12px 40px rgba(0,0,0,.65);
-}
-#title-overlay h1 { color: #f4ddb0; text-shadow: 0 2px 2px #15100b; }
-#title-overlay .crest { color: #e5bf7d; text-shadow: none; }
-#title-overlay .stage-btn:not(.run-highlight):not(.daily-highlight):not(.resume-highlight):not(.underpeak-btn):not(.neon-shrine-btn) {
-  background: linear-gradient(180deg, #252b33, #161d27);
-  border-color: #876b44;
-  box-shadow: inset 0 1px 0 rgba(232,199,139,.12);
-}
-#title-overlay .stage-btn strong { color: #f6dfaa; }
-#title-overlay .stage-btn span { color: #d0c7b6; }
-#title-overlay .stage-btn.run-highlight {
-  background: linear-gradient(100deg, #723839, #49252a);
-  border-color: #d1a464;
-}
-#title-overlay .stage-btn:focus-visible, #relic-overlay .relic-card:focus-visible {
-  outline: 2px solid #dca65d; outline-offset: 3px;
-}
-
+/* CAIRNBOUND: hand-illustrated relics, scoped to the established UI. */
+#relic-overlay .relic-card:focus-visible { outline: 2px solid #dca65d; outline-offset: 3px; }
 .relic-art {
   --relic-size: 30px;
   width: var(--relic-size);
@@ -4527,7 +4500,5 @@ button:disabled {
   display: inline-flex; align-items: center; gap: 4px;
 }
 @media (max-width: 600px) {
-  #title-overlay { background-position: center; }
-  #title-overlay .hub-box { background: rgba(13,18,26,.94); }
   #relic-overlay .relic-icon .relic-art { --relic-size: 56px; }
 }

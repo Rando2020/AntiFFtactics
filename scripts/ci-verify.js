@@ -85,9 +85,6 @@ const relicAtlasPng = fs.readFileSync(path.join(root, 'assets/icons/relics_water
 if (relicAtlasPng.readUInt32BE(16) !== 1536 || relicAtlasPng.readUInt32BE(20) !== 1024) {
   throw new Error('Relic atlas must be 1536x1024');
 }
-if (!fs.existsSync(path.join(root, 'assets/ui/ashwood_council_hall.png'))) {
-  throw new Error('Missing Ashwood Council Hall background');
-}
 if (M.RUN_RELICS.length !== 24) throw new Error(`Expected 24 Run Relics, found ${M.RUN_RELICS.length}`);
 if (!Array.isArray(G.UNDERPEAK_STAGES) || G.UNDERPEAK_STAGES.length < 2) {
   throw new Error('Expected at least 2 UNDERPEAK_STAGES');
