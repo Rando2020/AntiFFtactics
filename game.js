@@ -658,7 +658,46 @@
     });
   }
 
+  const LONGHOUSE_BARKS = {
+    p_vance: 'Ready for the ridge!',
+    p_lyra: "Wind's turning...",
+    p_mordecai: 'Runes are charged.',
+    p_elara: 'Hearth stays lit.',
+  };
+
+  function renderLonghouseSquad() {
+    const stageEl = document.getElementById('longhouse-squad');
+    if (!stageEl || !campaign || !Array.isArray(campaign.roster)) return;
+    stageEl.innerHTML = campaign.roster
+      .map((h) => {
+        const bark = LONGHOUSE_BARKS[h.id] || 'Standing watch.';
+        const spriteSrc = `./assets/sprites/${h.job}.png`;
+        const fallback = getPortraitDataURL(h.job);
+        return `
+          <button class="lh-hero-standee" data-lh-hero="${h.id}" type="button" title="Inspect ${escapeHtml(h.name)} in War Room">
+            <span class="lh-hero-bark">“${escapeHtml(bark)}”</span>
+            <img class="lh-hero-sprite" src="${spriteSrc}" onerror="this.onerror=null;this.src='${fallback}'" alt="${escapeHtml(h.name)}" />
+            <span class="lh-hero-shadow" aria-hidden="true"></span>
+            <span class="lh-hero-name">${escapeHtml(h.name)}</span>
+          </button>`;
+      })
+      .join('');
+
+    stageEl.querySelectorAll('.lh-hero-standee').forEach((btn) => {
+      btn.addEventListener('mouseenter', () => {
+        if (SFX.hover) SFX.hover();
+        else SFX.cursor();
+      });
+      btn.addEventListener('click', () => {
+        state.partyModal.selectedId = btn.dataset.lhHero;
+        SFX.confirm();
+        openPartyModal('status');
+      });
+    });
+  }
+
   function refreshHubUI() {
+    renderLonghouseSquad();
     if (!dom.hubMetaBar) return;
     renderHubBark();
     const q = meta.quadrantCounts || {};
@@ -7545,6 +7584,25 @@
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+
+  document.querySelectorAll('.lh-hotspot[data-station]').forEach((hs) => {
+    hs.addEventListener('mouseenter', () => {
+      if (SFX.hover) SFX.hover();
+      else SFX.cursor();
+    });
+    hs.addEventListener('click', () => {
+      const station = hs.dataset.station;
+      SFX.confirm();
+      if (station === 'map' && dom.btnStartRun) dom.btnStartRun.click();
+      else if (station === 'hearth' && dom.btnOpenShrine) dom.btnOpenShrine.click();
+      else if (station === 'warroom' && dom.btnTitleParty) dom.btnTitleParty.click();
+      else if (station === 'compendium' && dom.btnOpenCompendium) dom.btnOpenCompendium.click();
+      else if (station === 'archway') {
+        if (!meta.tutorialDone && dom.btnStartTutorial) dom.btnStartTutorial.click();
+        else if (dom.btnStartRun) dom.btnStartRun.click();
+      }
+    });
+  });
 
   initFxLabControls();
   refreshHubUI();

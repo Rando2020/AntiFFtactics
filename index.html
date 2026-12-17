@@ -224,8 +224,36 @@
       </div>
     </div>
 
-    <!-- Outpost Hub / Mode Select Overlay -->
+    <!-- Outpost Hub / Living Interactive Longhouse Overlay -->
     <div id="title-overlay" class="modal-backdrop">
+      <div id="longhouse-stage" class="longhouse-stage">
+        <div class="lh-hearth-glow" aria-hidden="true"></div>
+        <div class="lh-aurora-glow" aria-hidden="true"></div>
+
+        <button class="lh-hotspot" data-station="map" type="button" aria-label="Tactical Map — Climb Mount Varde">
+          <span class="lh-beacon"></span>
+          <span class="lh-tooltip"><strong>TACTICAL MAP</strong><em>Climb Mount Varde / Daily / Underpeak</em></span>
+        </button>
+        <button class="lh-hotspot" data-station="hearth" type="button" aria-label="Hero Shrine — Oathstone Passives">
+          <span class="lh-beacon"></span>
+          <span class="lh-tooltip"><strong>HERO SHRINE</strong><em>Oathstone Tier I–III Passives</em></span>
+        </button>
+        <button class="lh-hotspot" data-station="warroom" type="button" aria-label="War Room — Jobs, Decks, Gear and Bag">
+          <span class="lh-beacon"></span>
+          <span class="lh-tooltip"><strong>WAR ROOM</strong><em>Jobs, Decks, Gear &amp; Party Bag</em></span>
+        </button>
+        <button class="lh-hotspot" data-station="compendium" type="button" aria-label="Compendium and FX Lab">
+          <span class="lh-beacon"></span>
+          <span class="lh-tooltip"><strong>COMPENDIUM &amp; FX</strong><em>Relics, Combos &amp; FX Lab</em></span>
+        </button>
+        <button class="lh-hotspot" data-station="archway" type="button" aria-label="Embark or Training Yard">
+          <span class="lh-beacon"></span>
+          <span class="lh-tooltip"><strong>EMBARK / TRAINING</strong><em>Ashwood Tutorial &amp; Quick Skirmish</em></span>
+        </button>
+
+        <div id="longhouse-squad" class="lh-squad"></div>
+      </div>
+
       <div class="fft-panel title-box hub-box">
         <div class="crest">✦ ⚔ ASHWOOD CAMP ⚔ ✦</div>
         <h1>CAIRNBOUND</h1>
