@@ -944,6 +944,10 @@
     hermesShoes: { id: 'hermesShoes', name: 'Windstrider Boots', slot: 'accessory', atk: 0, mag: 0, def: 0, spd: 2, hp: 0, mp: 0, move: 0, jump: 0, range: 0, desc: '+2 SPD' },
     aetherRing: { id: 'aetherRing', name: 'Rimeglass Band', slot: 'accessory', atk: 0, mag: 4, def: 0, spd: 0, hp: 0, mp: 6, move: 0, jump: 0, range: 0, desc: '+4 MAG, +6 MP' },
     powerWrist: { id: 'powerWrist', name: 'Iron Armring', slot: 'accessory', atk: 4, mag: 0, def: 0, spd: 0, hp: 0, mp: 0, move: 0, jump: 0, range: 0, desc: '+4 ATK' },
+    wolfPeltCloak: { id: 'wolfPeltCloak', name: 'Wolf-Pelt Cloak', slot: 'armor', atk: 0, mag: 0, def: 2, spd: 0, hp: 18, mp: 0, move: 1, jump: 0, range: 0, desc: '+18 HP, +1 MOV, +2 DEF' },
+    runedFrostblade: { id: 'runedFrostblade', name: 'Runed Frostblade', slot: 'weapon', atk: 6, mag: 0, def: 0, spd: 0, hp: 0, mp: 0, move: 0, jump: 0, range: 0, critBonus: 0.1, desc: '+6 ATK, +10% Crit' },
+    rimeglassLens: { id: 'rimeglassLens', name: 'Rimeglass Lens', slot: 'accessory', atk: 0, mag: 8, def: 0, spd: 0, hp: 0, mp: 0, move: 0, jump: 0, range: 1, desc: '+8 MAG, +1 RNG' },
+    hearthsteelBuckler: { id: 'hearthsteelBuckler', name: 'Hearthsteel Buckler', slot: 'accessory', atk: 0, mag: 0, def: 4, spd: 0, hp: 0, mp: 0, move: 0, jump: 0, range: 0, startShield: 12, desc: '+12 Start Shield, +4 DEF' },
   };
 
   const ITEM_CATALOG = {
@@ -952,6 +956,10 @@
     remedy: { id: 'remedy', name: 'Bitter Root', rangeMin: 0, rangeMax: 2, aoe: 0, type: 'remedy', healAmount: 22, target: 'ally', vfx: 'heal', desc: 'Cures Slow / Break debuffs & heals 22 HP.' },
     phoenix: { id: 'phoenix', name: 'Hearth Coal', rangeMin: 1, rangeMax: 2, aoe: 0, type: 'revive', healAmount: 48, target: 'koAlly', vfx: 'holy', desc: 'Revives a fallen ally before the frost claims them.' },
     bombShard: { id: 'bombShard', name: 'Pitch Pot', rangeMin: 1, rangeMax: 3, aoe: 1, type: 'itemDmg', dmgAmount: 34, target: 'enemy', vfx: 'fire', desc: 'Deals 34 fire DMG in a cross (+) AoE.' },
+    hearthDraught: { id: 'hearthDraught', name: 'Hearth Draught', rangeMin: 0, rangeMax: 2, aoe: 0, type: 'itemHearth', healPct: 0.45, target: 'ally', vfx: 'heal', desc: 'Heals 45% Max HP & cleanses Freeze/Slow.' },
+    rimeflask: { id: 'rimeflask', name: 'Rimeflask', rangeMin: 1, rangeMax: 3, aoe: 1, type: 'itemFrost', dmgAmount: 26, status: 'slow', target: 'enemy', vfx: 'ice', desc: 'Throw (Rng 3, + AoE): 26 Frost DMG + Chill.' },
+    stormhorn: { id: 'stormhorn', name: 'Stormhorn', rangeMin: 0, rangeMax: 0, aoe: 0, type: 'itemStorm', energyAmount: 2, draw: 1, target: 'self', vfx: 'buff', desc: '+2 Energy this turn & Draw 1 card.' },
+    whetstoneOil: { id: 'whetstoneOil', name: 'Whetstone Oil', rangeMin: 0, rangeMax: 0, aoe: 0, type: 'itemWhetstone', target: 'self', vfx: 'buff', desc: 'Next attack/spell this turn is a guaranteed Crit (+25% DMG).' },
   };
 
   function makeDeckFromJob(jobId) {
@@ -1029,7 +1037,9 @@
           equip: { weapon: 'oakStaff', armor: 'sageRobe', accessory: 'hermesShoes' },
         },
       ],
-      bag: { potion: 4, ether: 2, remedy: 2, phoenix: 2, bombShard: 2 },
+      bag: opts.isRun
+        ? { hearthDraught: 2, rimeflask: 1, stormhorn: 1 }
+        : { potion: 2, hearthDraught: 1, rimeflask: 1, stormhorn: 1, whetstoneOil: 1 },
       ownedGear: opts.isRun
         ? []
         : ['mythrilBlade', 'wizardRod', 'hunterBow', 'ironLance', 'battleKnuckles', 'twinKunai', 'masamune', 'chronosRod', 'alchemistCoat', 'mythrilPlate', 'battleBoots'],
@@ -1056,6 +1066,9 @@
       jump: j.jump + sum('jump'),
       rangeMin: j.rangeMin,
       rangeMax: j.rangeMax + (j.attackType === 'ranged' ? sum('range') : 0),
+      bonusRange: sum('range'),
+      critBonus: sum('critBonus'),
+      startShield: sum('startShield'),
       attackType: j.attackType,
     };
   }
@@ -1064,7 +1077,7 @@
     const stats = computeHeroStats(hero);
     const j = JOBS[hero.job] || JOBS.squire;
     const startHp = carryHp && hero.hpPersist !== null ? Math.max(1, Math.min(stats.hp, hero.hpPersist)) : stats.hp;
-    return createUnit({
+    const u = createUnit({
       id: hero.id,
       heroRef: hero,
       name: hero.name,
@@ -1090,6 +1103,10 @@
       maxEnergy,
       deck: hero.deck.map((c) => ({ ...c, rank: 1 })),
     });
+    u.block = stats.startShield || 0;
+    u.critBonus = stats.critBonus || 0;
+    u.bonusRange = stats.bonusRange || 0;
+    return u;
   }
 
   function createUnit(cfg) {

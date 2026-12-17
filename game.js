@@ -550,6 +550,14 @@
     return !!(Array.isArray(campaign.relics) && campaign.relics.includes(relicId));
   }
 
+  function getBagCount() {
+    return Object.values(campaign.bag || {}).reduce((sum, q) => sum + Math.max(0, Number(q) || 0), 0);
+  }
+
+  function getBagCapacity() {
+    return hasRelic('aetherBattery') || hasRelic('skaldHorn') || meta.bagExpanded ? 8 : 6;
+  }
+
   function bumpComboChain(unit, label, color = '#00f0ff') {
     state.comboChain = (state.comboChain || 0) + 1;
     if (state.stats) state.stats.combos = (state.stats.combos || 0) + 1;
@@ -941,9 +949,13 @@
     const tags = [];
     if (spec.type === 'revive') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['REVIVE'] };
     if (spec.type === 'itemHeal') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['ITEM'] };
+    if (spec.type === 'itemHearth') return { isHeal: true, amount: Math.max(18, Math.round(target.maxHp * (spec.healPct || 0.45))), hit: 100, tags: ['HEARTH 45%', 'CLEANSE'] };
     if (spec.type === 'itemEnergy') return { isHeal: true, isEnergy: true, amount: spec.energyAmount, hit: 100, tags: ['+ENERGY'] };
+    if (spec.type === 'itemStorm') return { isHeal: true, isEnergy: true, amount: spec.energyAmount || 2, hit: 100, tags: ['+2 EN', 'DRAW 1'] };
+    if (spec.type === 'itemWhetstone') return { isHeal: true, isBuff: true, amount: 0, hit: 100, tags: ['CRIT +25%'] };
     if (spec.type === 'remedy') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['CURE'] };
     if (spec.type === 'itemDmg') return { isHeal: false, amount: spec.dmgAmount, hit: 100, tags: ['FIRE ITEM'] };
+    if (spec.type === 'itemFrost') return { isHeal: false, amount: spec.dmgAmount || 26, hit: 100, tags: ['FROST +', 'CHILL'] };
     if (spec.type === 'heal') {
       let raw = Math.round(attacker.mag * spec.power);
       if (heroHasPassive(attacker, 'innerChi')) raw = Math.round(raw * 1.25);
@@ -1830,6 +1842,8 @@
       next.momentumShiftUsed = false;
       next.synthesisCountTurn = 0;
       next.burnRefundUsedTurn = false;
+      next.usedBagThisTurn = false;
+      next.guaranteedCrit = false;
       state.comboChain = 0;
       if (dom.comboChainBadge) dom.comboChainBadge.classList.add('hidden');
 
@@ -2606,10 +2620,10 @@
     dom.btnBurnMode.title = `Burn next clicked card into: ${burnSpec.label}`;
     dom.btnBurnMode.classList.toggle('active-burn', state.burnMode);
 
-    const hasBag = Object.values(campaign.bag).some((q) => q > 0);
-    const bagCost = heroHasPassive(u, 'alchemistBag') ? 0 : 1;
-    dom.btnBagUse.disabled = u.energy < bagCost || !hasBag;
-    dom.btnBagUse.textContent = bagCost === 0 ? 'Bag (0)' : 'Bag';
+    const bagCount = getBagCount();
+    const bagCap = getBagCapacity();
+    dom.btnBagUse.disabled = !!u.usedBagThisTurn || bagCount <= 0;
+    dom.btnBagUse.textContent = u.usedBagThisTurn ? 'Bag (Used)' : `Bag (${bagCount}/${bagCap})`;
 
     const canShift = u.freeShiftsLeft > 0 || u.energy >= 1;
     const mergeCounts = {};
@@ -2822,22 +2836,28 @@
 
   function openBagSubMenu() {
     if (state.mode !== 'hand' || state.cardAnimLock || !state.activeUnit) return;
-    const bagCost = heroHasPassive(state.activeUnit, 'alchemistBag') ? 0 : 1;
-    dom.subMenuTitle.textContent = `INVENTORY BAG (${bagCost} EN)`;
+    const u = state.activeUnit;
+    dom.subMenuTitle.textContent = `PARTY BAG (${getBagCount()}/${getBagCapacity()} • 0 EN • 1/TURN)`;
     dom.subMenuList.innerHTML = '';
     Object.entries(campaign.bag).forEach(([id, count]) => {
       const it = ITEM_CATALOG[id];
-      if (!it) return;
+      if (!it || count <= 0) return;
       const btn = document.createElement('button');
       btn.className = 'cmd-btn skill-btn';
-      btn.disabled = count <= 0 || state.activeUnit.energy < bagCost;
+      btn.disabled = count <= 0 || !!u.usedBagThisTurn;
       btn.innerHTML = `
-        <div class="skill-top"><span>${it.name}</span><span class="skill-cost">x${count}</span></div>
+        <div class="skill-top"><span>${it.name}</span><span class="skill-cost">x${count} • 0 EN</span></div>
         <div class="skill-desc">${it.desc}</div>
       `;
       btn.addEventListener('click', () => {
         SFX.confirm();
-        startTargetMode({ kind: 'item', item: it });
+        dom.subMenu.classList.add('hidden');
+        if (it.target === 'self' && (it.aoe || 0) === 0) {
+          state.cardAnimLock = true;
+          executeAction(u, { kind: 'item', item: it }, u.x, u.y);
+        } else {
+          startTargetMode({ kind: 'item', item: it });
+        }
       });
       dom.subMenuList.appendChild(btn);
     });
@@ -3151,8 +3171,7 @@
         spawnSpiritFamiliar(unit, spec.id, tx, ty, spec.rank || 1);
       }
     } else if (pending.kind === 'item') {
-      const bagCost = heroHasPassive(unit, 'alchemistBag') ? 0 : 1;
-      unit.energy = Math.max(0, unit.energy - bagCost);
+      unit.usedBagThisTurn = true;
       campaign.bag[pending.item.id] = Math.max(0, (campaign.bag[pending.item.id] || 0) - 1);
       state.cardsPlayedTurn++;
     } else if (pending.kind === 'skill') {
@@ -3351,6 +3370,37 @@
 
       if (tgt.ko) continue;
 
+      if (spec.type === 'itemHearth') {
+        if (tgt.team !== unit.team) continue;
+        const healAmt = Math.max(18, Math.round(tgt.maxHp * (spec.healPct || 0.45)));
+        tgt.hp = Math.min(tgt.maxHp, tgt.hp + healAmt);
+        tgt.buffs.slow = 0;
+        tgt.buffs.atkDown = 0;
+        tgt.buffs.defDown = 0;
+        anyHit = true;
+        totalJp += 12;
+        totalExp += 15;
+        spawnPopup(tgt, `HEARTH +${healAmt}`, '#7dffb3');
+        addLog(`${unit.name} uses Hearth Draught on ${tgt.name} (+${healAmt} HP & cleansed)!`, unit.team);
+        continue;
+      }
+
+      if (spec.type === 'itemStorm') {
+        unit.energy += spec.energyAmount || 2;
+        anyHit = true;
+        spawnPopup(unit, `+${spec.energyAmount || 2} EN +DRAW`, '#ffe45e', -12);
+        addLog(`${unit.name} sounds the Stormhorn (+${spec.energyAmount || 2} EN & +1 Card)!`, unit.team);
+        continue;
+      }
+
+      if (spec.type === 'itemWhetstone') {
+        unit.guaranteedCrit = true;
+        anyHit = true;
+        spawnPopup(unit, 'CRIT +25% ARMED!', '#ffe45e', -12);
+        addLog(`${unit.name} applies Whetstone Oil — next attack/spell is a guaranteed Crit (+25% DMG)!`, unit.team);
+        continue;
+      }
+
       if (spec.type === 'remedy') {
         tgt.buffs.slow = 0;
         tgt.buffs.atkDown = 0;
@@ -3461,14 +3511,17 @@
           advanceTutorialStep(3);
         }
         const variance = 0.94 + Math.random() * 0.12;
-        const critChance = res.tags.some((t) => t.startsWith('BACKSTAB'))
-          ? 0.25
-          : spec.type === 'mag'
-          ? (spec.rank || 1) >= 2
-            ? 0.24
-            : 0.14
-          : 0.08;
-        const isCrit = Math.random() < critChance;
+        const critChance =
+          (res.tags.some((t) => t.startsWith('BACKSTAB'))
+            ? 0.25
+            : spec.type === 'mag'
+            ? (spec.rank || 1) >= 2
+              ? 0.24
+              : 0.14
+            : 0.08) + (unit.critBonus || 0);
+        const whetstoneActive = !!unit.guaranteedCrit;
+        const isCrit = whetstoneActive || Math.random() < critChance;
+        if (whetstoneActive) unit.guaranteedCrit = false;
         if (isCrit) {
           state.cineZoom = Math.max(state.cineZoom || 1, 1.05);
           if (vfx3d.triggerChromaticSplit) {
@@ -3486,7 +3539,7 @@
           showCastCallout(`✦ CRITICAL ${lbl} ✦`, Math.max(2, spec.vfxTier || spec.rank || 1), inc);
           addLog(`✦ ${unit.name}: "${inc}"`, unit.team);
         }
-        let rawDmg = Math.max(1, Math.round(res.amount * variance * (isCrit ? 1.35 : 1)));
+        let rawDmg = Math.max(1, Math.round(res.amount * variance * (isCrit ? 1.35 : 1) * (whetstoneActive ? 1.25 : 1)));
 
         // Hero Innate Passive: Vance Tier III Intercept Counter (Protects adjacent ally!)
         if (tgt.team === 'player' && tgt.id !== 'p_vance' && unit.team === 'enemy' && (spec.aoe || 0) === 0) {
@@ -5645,41 +5698,49 @@
 
   function buildDraftChoices() {
     const hero = campaign.roster.find((h) => h.id === state.draft.heroId) || campaign.roster[0];
-    const crossSkills = hero.crossJob && JOBS[hero.crossJob] ? JOBS[hero.crossJob].skills : [];
-    const pool = [
-      ...new Set([
-        ...(JOBS[hero.job]?.skills || []),
-        ...crossSkills,
-        'guard',
-        'quickstep',
-        'shuriken',
-        'haste',
-        'asura',
-        'potionToss',
-        'fire',
-        'jumpStrike',
-        'auraBlast',
-      ]),
+
+    // Slot 1: Tactical Consumable (Shared Party Bag)
+    const itemPool = ['hearthDraught', 'rimeflask', 'stormhorn', 'whetstoneOil', 'bombShard', 'phoenix'];
+    const pickedItemId = itemPool[Math.floor(rand() * itemPool.length)];
+    const itemSpec = ITEM_CATALOG[pickedItemId] || ITEM_CATALOG.hearthDraught;
+
+    // Slot 2: Run Equipment (prioritize standout Nordic Run Gear not yet equipped on hero)
+    const standoutGear = ['wolfPeltCloak', 'runedFrostblade', 'rimeglassLens', 'hearthsteelBuckler'];
+    const extraGear = ['mythrilBlade', 'wizardRod', 'hunterBow', 'masamune', 'chronosRod', 'mythrilPlate', 'battleBoots', 'hermesShoes'];
+    const equippedIds = new Set(campaign.roster.flatMap((h) => Object.values(h.equip || {}).filter(Boolean)));
+    const freshStandout = standoutGear.filter((id) => EQUIPMENT[id] && !equippedIds.has(id) && !(campaign.ownedGear || []).includes(id));
+    const gearPool = freshStandout.length > 0 ? freshStandout : [...standoutGear, ...extraGear].filter((id) => EQUIPMENT[id]);
+    const pickedGearId = gearPool[Math.floor(rand() * gearPool.length)] || 'wolfPeltCloak';
+    const gearSpec = EQUIPMENT[pickedGearId];
+
+    // Slot 3: Warband Forge (upgrade an existing card to '+') OR Renown Cache (+55 RN)
+    const upgradableCard = hero.deck.find((c) => !c.upgraded);
+    const offerForge = !!upgradableCard && rand() < 0.65;
+
+    state.draft.choices = [
+      { kind: 'bagItem', itemId: itemSpec.id, item: itemSpec },
+      { kind: 'runGear', gearId: gearSpec.id, gear: gearSpec },
+      offerForge
+        ? { kind: 'forge', cardUid: upgradableCard.uid, card: resolveCard(upgradableCard) }
+        : { kind: 'renown', amount: 55 },
     ];
-    const picked = shuffle(pool).slice(0, 3);
-    state.draft.choices = picked.map((cid) => ({
-      uid: `draft_${cid}_${Math.floor(rand() * 1e6).toString(36)}`,
-      cardId: cid,
-      rank: 1,
-      upgraded: rand() < 0.35,
-    }));
   }
 
   function renderDraftModal() {
-    dom.draftHeroRow.innerHTML = campaign.roster
-      .map(
-        (h) => `
+    const bagCount = getBagCount();
+    const bagCap = getBagCapacity();
+    const bagFull = bagCount >= bagCap;
+
+    dom.draftHeroRow.innerHTML =
+      campaign.roster
+        .map(
+          (h) => `
       <button class="draft-hero-btn ${h.id === state.draft.heroId ? 'selected' : ''}" data-dh="${h.id}">
         ${renderPortraitImg(h, h.job, '', h.name)}
-        <span><b>${h.name}</b> (${h.deck.length} cards)</span>
+        <span><b>${h.name}</b> (${h.jp} RN)</span>
       </button>`
-      )
-      .join('');
+        )
+        .join('') + `<span class="bag-pill-meter">🎒 Bag ${bagCount}/${bagCap}${bagFull ? ' (FULL)' : ''}</span>`;
 
     dom.draftHeroRow.querySelectorAll('.draft-hero-btn').forEach((b) => {
       b.addEventListener('click', () => {
@@ -5690,31 +5751,73 @@
       });
     });
 
+    const hero = campaign.roster.find((h) => h.id === state.draft.heroId) || campaign.roster[0];
+
     dom.draftCardsRow.innerHTML = state.draft.choices
-      .map((inst, idx) => {
-        const c = resolveCard(inst);
-        const base = CARDS[inst.cardId];
-        const evo = base ? `${base.ranks[0].name} → ${base.ranks[1].name} → ${base.ranks[2].name}` : '';
+      .map((spoil, idx) => {
+        if (spoil.kind === 'bagItem') {
+          const it = spoil.item;
+          const note = bagFull ? 'Bag Full → Auto-Salvage +35 Hacksilver' : `Adds to Party Bag (${bagCount + 1}/${bagCap}) • 0 EN, 1/Turn`;
+          return `
+          <button class="spoil-card spoil-bag" data-didx="${idx}">
+            <div class="spoil-badge badge-bag">BAG ITEM</div>
+            <div class="card-name">🧪 ${escapeHtml(it.name)}</div>
+            <div class="card-desc">${escapeHtml(it.desc)}</div>
+            <div class="spoil-stats">${escapeHtml(note)}</div>
+          </button>`;
+        }
+        if (spoil.kind === 'runGear') {
+          const g = spoil.gear;
+          return `
+          <button class="spoil-card spoil-gear" data-didx="${idx}">
+            <div class="spoil-badge badge-gear">RUN GEAR • ${escapeHtml(g.slot.toUpperCase())}</div>
+            <div class="card-name">⚔ ${escapeHtml(g.name)}</div>
+            <div class="card-desc">Immediately equips onto <b>${escapeHtml(hero.name)}</b>.</div>
+            <div class="spoil-stats">${escapeHtml(g.desc)}</div>
+          </button>`;
+        }
+        if (spoil.kind === 'forge') {
+          const c = spoil.card;
+          return `
+          <button class="spoil-card spoil-forge" data-didx="${idx}">
+            <div class="spoil-badge badge-forge">FORGE ANVIL</div>
+            <div class="card-name">⚒ ${escapeHtml(c ? c.displayName : 'Card')}+</div>
+            <div class="card-desc">Permanently forge <b>${escapeHtml(hero.name)}</b>’s card to +20% Power/Block with zero deck bloat.</div>
+            <div class="spoil-stats">Zero Deck Bloat • Permanent + Upgrade</div>
+          </button>`;
+        }
         return `
-        <button class="spire-card rank-1 cat-${c.category} ${c.upgraded ? 'upgraded' : ''}" data-didx="${idx}">
-          <div>
-            <div class="card-top">
-              <span class="card-name">${escapeHtml(c.displayName)}</span>
-              <span class="card-cost">${c.cost}</span>
-            </div>
-            <div class="card-stars">${c.stars} <span class="card-type">${c.category}${c.aoe ? ' • AoE' : ''}</span></div>
-          </div>
-          <div class="card-desc">${escapeHtml(c.desc)}<div style="color:#ffd859;margin-top:4px;font-size:9px;">${escapeHtml(evo)}</div></div>
+        <button class="spoil-card spoil-forge" data-didx="${idx}">
+          <div class="spoil-badge badge-forge">RENOWN CACHE</div>
+          <div class="card-name">✦ +${spoil.amount} Renown (RN)</div>
+          <div class="card-desc">Award <b>${escapeHtml(hero.name)}</b> +${spoil.amount} RN to unlock new Job skills & passives faster!</div>
+          <div class="spoil-stats">Current RN: ${hero.jp} → ${hero.jp + spoil.amount}</div>
         </button>`;
       })
       .join('');
 
-    dom.draftCardsRow.querySelectorAll('.spire-card').forEach((b) => {
+    dom.draftCardsRow.querySelectorAll('.spoil-card').forEach((b) => {
       b.addEventListener('click', () => {
-        const inst = state.draft.choices[Number(b.dataset.didx)];
-        const hero = campaign.roster.find((h) => h.id === state.draft.heroId);
-        if (hero && inst) {
-          hero.deck.push(inst);
+        const spoil = state.draft.choices[Number(b.dataset.didx)];
+        const selHero = campaign.roster.find((h) => h.id === state.draft.heroId) || campaign.roster[0];
+        if (spoil && selHero) {
+          if (spoil.kind === 'bagItem') {
+            if (getBagCount() >= getBagCapacity()) {
+              campaign.gil += 35;
+            } else {
+              campaign.bag[spoil.itemId] = (campaign.bag[spoil.itemId] || 0) + 1;
+            }
+          } else if (spoil.kind === 'runGear') {
+            if (!campaign.ownedGear.includes(spoil.gearId)) campaign.ownedGear.push(spoil.gearId);
+            const prevGear = selHero.equip[spoil.gear.slot];
+            if (prevGear && !campaign.ownedGear.includes(prevGear)) campaign.ownedGear.push(prevGear);
+            selHero.equip[spoil.gear.slot] = spoil.gearId;
+          } else if (spoil.kind === 'forge') {
+            const targetCard = selHero.deck.find((c) => c.uid === spoil.cardUid);
+            if (targetCard) targetCard.upgraded = true;
+          } else if (spoil.kind === 'renown') {
+            selHero.jp += spoil.amount;
+          }
           SFX.victory();
         }
         finishDraftAndContinueRun();
