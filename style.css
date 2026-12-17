@@ -4993,3 +4993,43 @@ button:disabled {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* CAIRNBOUND: hand-illustrated relics, scoped to the established UI. */
+#relic-overlay .relic-card:focus-visible { outline: 2px solid #dca65d; outline-offset: 3px; }
+.relic-art {
+  --relic-size: 30px;
+  width: var(--relic-size);
+  height: var(--relic-size);
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  vertical-align: middle;
+  border-radius: 4px;
+  overflow: hidden;
+  line-height: 1;
+}
+.relic-atlas-ready .relic-art {
+  background: #0c1220 url('./assets/icons/relics_watercolor.png') no-repeat;
+  background-size: 600% 400%;
+  background-position: var(--relic-x) var(--relic-y);
+}
+.relic-atlas-ready .relic-art .relic-fallback { display: none; }
+.relic-chip .relic-art { --relic-size: 23px; margin-right: 3px; }
+.relic-chip { display: inline-flex; align-items: center; gap: 3px; }
+#relic-overlay .relic-icon .relic-art {
+  --relic-size: clamp(56px, 9vw, 96px);
+  border: 1px solid #a5804b;
+  border-radius: 8px;
+}
+#relic-overlay .relic-card .relic-icon { line-height: 1; }
+.compendium-relic-grid .relic-art {
+  --relic-size: 36px; margin-right: 5px;
+  border: 1px solid #a5804b;
+}
+.compendium-relic-grid [data-toggle-relic] strong {
+  display: inline-flex; align-items: center; gap: 4px;
+}
+@media (max-width: 600px) {
+  #relic-overlay .relic-icon .relic-art { --relic-size: 56px; }
+}
