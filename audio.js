@@ -1321,6 +1321,37 @@
       }
     }
 
+    playHearthCrackle() {
+      if (this.muted) return;
+      // Faint warm low-pass ember hiss (~180ms)
+      this._noise({
+        dur: 0.18,
+        vol: 0.022,
+        filterType: 'lowpass',
+        filterFreq: 520,
+        filterEndFreq: 240,
+        filterQ: 0.8,
+        attack: 0.02,
+      });
+      // 3 tiny soft filtered noise pops
+      const pops = [
+        [0.014, 0.014, 2400, 0.028],
+        [0.068, 0.018, 3150, 0.024],
+        [0.126, 0.015, 2750, 0.022],
+      ];
+      pops.forEach(([delay, dur, freq, vol]) => {
+        this._noise({
+          dur,
+          vol,
+          delay,
+          filterType: 'bandpass',
+          filterFreq: freq * (0.94 + Math.random() * 0.12),
+          filterQ: 4.5,
+          attack: 0.001,
+        });
+      });
+    }
+
     stopMusic() {
       this._wantMode = null;
       this.musicEnabled = false;

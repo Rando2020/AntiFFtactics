@@ -7601,8 +7601,13 @@
 
   document.querySelectorAll('.lh-hotspot[data-station]').forEach((hs) => {
     hs.addEventListener('mouseenter', () => {
-      if (SFX.hover) SFX.hover();
-      else SFX.cursor();
+      if (hs.dataset.station === 'hearth' && SFX.playHearthCrackle) {
+        SFX.playHearthCrackle();
+      } else if (SFX.hover) {
+        SFX.hover();
+      } else {
+        SFX.cursor();
+      }
     });
     hs.addEventListener('click', () => {
       const station = hs.dataset.station;
