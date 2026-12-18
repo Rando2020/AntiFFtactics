@@ -172,6 +172,8 @@
     btnStepMove: document.getElementById('btn-step-move'),
     btnBurnMode: document.getElementById('btn-burn-mode'),
     btnBagUse: document.getElementById('btn-bag-use'),
+    btnCombosPeek: document.getElementById('btn-combos-peek'),
+    combosPopover: document.getElementById('combos-popover'),
     btnEndTurn: document.getElementById('btn-end-turn'),
     handCards: document.getElementById('hand-cards'),
     subMenu: document.getElementById('sub-menu'),
@@ -2831,6 +2833,43 @@
     dom.subMenu.classList.add('hidden');
     dom.actionBanner.classList.add('hidden');
     dom.facingPicker.classList.add('hidden');
+    if (dom.combosPopover) dom.combosPopover.classList.add('hidden');
+  }
+
+  function renderCombosPopover() {
+    if (!dom.combosPopover) return;
+    const u = state.activeUnit;
+    if (!u || u.team !== 'player' || !Array.isArray(FUSION_RECIPES)) {
+      dom.combosPopover.classList.add('hidden');
+      return;
+    }
+    const handIds = new Set((u.hand || []).map((c) => c.cardId));
+    const allDeckIds = new Set([
+      ...(u.hand || []).map((c) => c.cardId),
+      ...(u.drawPile || []).map((c) => c.cardId),
+      ...(u.discardPile || []).map((c) => c.cardId),
+    ]);
+    const relevant = FUSION_RECIPES.filter((r) => allDeckIds.has(r.pair[0]) || allDeckIds.has(r.pair[1]));
+    const rowsHtml = relevant.length
+      ? relevant
+          .map((r) => {
+            const cA = CARDS[r.pair[0]]?.ranks[0]?.name || r.pair[0];
+            const cB = CARDS[r.pair[1]]?.ranks[0]?.name || r.pair[1];
+            const res = CARDS[r.result]?.ranks[1] || CARDS[r.result]?.ranks[0];
+            const ready = handIds.has(r.pair[0]) && handIds.has(r.pair[1]);
+            return `
+              <div class="combo-recipe-row ${ready ? 'combo-ready' : ''}">
+                <div class="combo-recipe-head">
+                  <strong>${escapeHtml(cA)} + ${escapeHtml(cB)} → ${escapeHtml(res ? res.name : r.result)}</strong>
+                  ${ready ? '<span class="combo-ready-badge">✦ READY IN HAND — DRAG TO FUSE!</span>' : ''}
+                </div>
+                <div class="combo-recipe-desc">${escapeHtml(res ? res.desc : '')}</div>
+              </div>`;
+          })
+          .join('')
+      : '<div class="combo-recipe-desc">Drag any two identical cards together to rank up (★ → ★★ → ★★★), or equip an Advanced Specialization / Cross-Job for Cross-Card Evolutions!</div>';
+
+    dom.combosPopover.innerHTML = `<div class="menu-title">✦ ${escapeHtml(u.name)}'s Drag-to-Fuse Recipes</div>${rowsHtml}`;
   }
 
   function openHandMode() {
@@ -3130,11 +3169,52 @@
       const burnSpec = JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
       if (burnSpec.move) u.turnMoveLeft += burnSpec.move;
       if (burnSpec.block) addUnitBlock(u, burnSpec.block);
-      if (burnSpec.parry) u.parry = Math.min(2, (u.parry || 0) + burnSpec.parry);
+      if (burnSpec.parry || burnSpec.grantParry) u.parry = Math.min(2, (u.parry || 0) + (burnSpec.parry || 1));
       if (burnSpec.heal) u.hp = Math.min(u.maxHp, u.hp + burnSpec.heal);
       if (burnSpec.charge) u.arcaneCharge = Math.min(3, (u.arcaneCharge || 0) + burnSpec.charge);
       if (burnSpec.ct) u.ct = Math.min(95, u.ct + burnSpec.ct);
       if (burnSpec.draw) drawCards(u, burnSpec.draw, false);
+      if (burnSpec.grantCrit) {
+        u.guaranteedCrit = true;
+        spawnPopup(u, 'BURN: DEADEYE LOCK!', '#ffe45e', -20);
+      }
+      if (burnSpec.bonusRange) {
+        u.bonusRange = (u.bonusRange || 0) + burnSpec.bonusRange;
+      }
+      if (burnSpec.thorns) {
+        u.burnThorns = burnSpec.thorns;
+        spawnPopup(u, `BURN: THORNS +${burnSpec.thorns}!`, '#ff9a3c', -20);
+      }
+      if (burnSpec.cleanse) {
+        u.buffs.slow = 0;
+        u.buffs.atkDown = 0;
+        u.buffs.defDown = 0;
+        spawnPopup(u, 'BURN: CLEANSED!', '#7dffb3', -20);
+      }
+      if (burnSpec.chillNearest) {
+        const foes = state.units.filter((e) => e.team === 'enemy' && !e.ko && !e.crystallized);
+        foes.sort((a, b) => manhattan(u.x, u.y, a.x, a.y) - manhattan(u.x, u.y, b.x, b.y));
+        if (foes[0]) {
+          foes[0].buffs.slow = Math.max(foes[0].buffs.slow || 0, 2);
+          spawnPopup(foes[0], 'BURN: FROST CHILL!', '#7ce8ff', -14);
+        }
+      }
+      if (burnSpec.igniteAdj) {
+        state.units.forEach((e) => {
+          if (e.team === 'enemy' && !e.ko && !e.crystallized && manhattan(u.x, u.y, e.x, e.y) <= 1) {
+            state.hazards.set(tileKey(e.x, e.y), { kind: 'fire', turns: 3 });
+            spawnPopup(e, 'BURN: IGNITED!', '#ff6b2b', -14);
+          }
+        });
+      }
+      if (burnSpec.healAlly) {
+        const allies = state.units.filter((al) => al.team === 'player' && !al.ko && !al.crystallized);
+        allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+        if (allies[0]) {
+          allies[0].hp = Math.min(allies[0].maxHp, allies[0].hp + burnSpec.healAlly);
+          spawnPopup(allies[0], `MEAD +${burnSpec.healAlly} HP!`, '#7dffb3', -14);
+        }
+      }
 
       state.burnMode = false;
       const t = getTile(u.x, u.y);
@@ -7915,6 +7995,19 @@
     SFX.confirm();
     openBagSubMenu();
   });
+  if (dom.btnCombosPeek && dom.combosPopover) {
+    dom.btnCombosPeek.addEventListener('click', () => {
+      if (state.mode !== 'hand' || state.cardAnimLock) return;
+      SFX.cursor();
+      const willOpen = dom.combosPopover.classList.contains('hidden');
+      if (willOpen) {
+        renderCombosPopover();
+        dom.combosPopover.classList.remove('hidden');
+      } else {
+        dom.combosPopover.classList.add('hidden');
+      }
+    });
+  }
   dom.btnEndTurn.addEventListener('click', openFacingPicker);
   dom.btnSubBack.addEventListener('click', () => {
     SFX.cancel();

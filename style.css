@@ -2971,6 +2971,117 @@ button:disabled {
   text-transform: uppercase;
 }
 
+/* ==========================================================================
+   Sprint 33 — Active-Hero Combos Fusion Peek Popover (Illuminated Parchment)
+   ========================================================================== */
+#combos-popover {
+  position: fixed;
+  bottom: calc(164px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(420px, 92vw);
+  max-width: 420px;
+  max-height: 44dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 11px 13px;
+  border-radius: 6px;
+  background:
+    linear-gradient(180deg, rgba(248, 237, 208, 0.97) 0%, rgba(232, 212, 170, 0.97) 100%);
+  border: 2px solid #8c6232;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 236, 0.86),
+    inset 0 0 0 2px rgba(140, 98, 50, 0.24),
+    0 0 0 2px rgba(18, 12, 6, 0.78),
+    0 12px 30px rgba(0, 0, 0, 0.78);
+  color: #24160c;
+  text-align: left;
+  backdrop-filter: none;
+  z-index: 26;
+  animation: dockPopIn 0.16s var(--spring-smooth) both;
+}
+
+#combos-popover .combos-head,
+#combos-popover .menu-title,
+#combos-popover h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 7px;
+  padding: 0 0 5px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #6b1d24;
+  border-bottom: 1.5px solid rgba(140, 98, 50, 0.35);
+}
+
+.combo-recipe-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+  background: rgba(251, 243, 224, 0.92);
+  border: 1.5px solid rgba(156, 116, 66, 0.62);
+  color: #24160c;
+  font-size: 11px;
+  line-height: 1.35;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 242, 0.72), 0 2px 5px rgba(36, 22, 12, 0.14);
+}
+
+.combo-recipe-row:last-child {
+  margin-bottom: 0;
+}
+
+.combo-recipe-row strong,
+.combo-recipe-row .combo-result {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  color: #24160c;
+}
+
+.combo-recipe-row span,
+.combo-recipe-row .combo-ingredients,
+.combo-recipe-row .combo-desc {
+  font-size: 10.5px;
+  color: #4f351e;
+}
+
+.combo-recipe-row.combo-ready {
+  background: linear-gradient(90deg, rgba(232, 252, 236, 0.96) 0%, rgba(252, 242, 200, 0.96) 100%);
+  border: 2px solid #2f9e5a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 245, 0.86),
+    0 0 12px rgba(74, 222, 128, 0.42),
+    0 0 18px rgba(255, 218, 107, 0.32);
+}
+
+.combo-recipe-row.combo-ready strong,
+.combo-recipe-row.combo-ready .combo-result {
+  color: #165c32;
+}
+
+.combo-ready-badge,
+.combo-ready-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #1f7a44 0%, #b8861e 100%);
+  color: #fffbe8;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.4);
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -4889,6 +5000,16 @@ button:disabled {
     font-size: 10.5px;
   }
 
+  #combos-popover {
+    bottom: calc(178px + env(safe-area-inset-bottom, 0px));
+    max-height: 40dvh;
+    padding: 8px 10px;
+  }
+  .combo-recipe-row {
+    padding: 6px 8px;
+    font-size: 10.5px;
+  }
+
   .draft-hero-btn {
     min-height: 38px;
   }
@@ -5585,6 +5706,16 @@ button:disabled {
   #fusion-preview-pill .fp-desc {
     font-size: 9.5px;
   }
+
+  #combos-popover {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    max-height: 52dvh;
+    padding: 7px 9px;
+  }
+  .combo-recipe-row {
+    padding: 5px 7px;
+    font-size: 10px;
+  }
 }
 
 /* 1080p Full-HD Polish */
@@ -5717,6 +5848,11 @@ button:disabled {
   #fusion-preview-pill { bottom: calc(224px + env(safe-area-inset-bottom, 0px)); max-width: min(580px, 84vw); padding: 12px 22px; }
   #fusion-preview-pill strong, #fusion-preview-pill .fp-title { font-size: 17px; }
   #fusion-preview-pill span, #fusion-preview-pill p, #fusion-preview-pill .fp-desc { font-size: 14px; }
+  #combos-popover { bottom: calc(220px + env(safe-area-inset-bottom, 0px)); max-width: 540px; width: min(540px, 84vw); padding: 15px 18px; }
+  #combos-popover .combos-head, #combos-popover .menu-title, #combos-popover h3 { font-size: 15px; }
+  .combo-recipe-row { padding: 9px 12px; font-size: 13.5px; }
+  .combo-recipe-row strong, .combo-recipe-row .combo-result { font-size: 14.5px; }
+  .combo-recipe-row span, .combo-recipe-row .combo-ingredients, .combo-recipe-row .combo-desc { font-size: 13px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5729,6 +5865,7 @@ button:disabled {
   .hand-card.evolved-fusion,
   .spire-card.evolved-fusion,
   #fusion-preview-pill,
+  #combos-popover,
   .energy-orb,
   .innate-pill.armed,
   .neon-ready-badge,
