@@ -5593,6 +5593,24 @@
 
   // ---------- Roguelike Run Map & Post-Battle Card Draft ----------
 
+  function carryHubHeroLoadouts(prevCampaign, nextCampaign) {
+    if (!prevCampaign || !nextCampaign) return;
+    const prevList = prevCampaign.roster || [];
+    const nextList = nextCampaign.roster || [];
+    for (const nh of nextList) {
+      const ph = prevList.find((h) => h.id === nh.id);
+      if (!ph) continue;
+      if (ph.job && JOBS[ph.job]) nh.job = ph.job;
+      nh.subJob = ph.subJob || null;
+      nh.crossJob = ph.crossJob || null;
+      if (Array.isArray(ph.deck) && ph.deck.length > 0) {
+        nh.deck = ph.deck.map((c) => ({ ...c, rank: 1 }));
+      }
+      nh.unlockedNodes = ph.unlockedNodes ? { ...ph.unlockedNodes } : {};
+      nh.unlockedPassives = Array.isArray(ph.unlockedPassives) ? [...ph.unlockedPassives] : [];
+    }
+  }
+
   function startNewRun(opts = {}) {
     const isDaily = !!opts.isDaily;
     const dailyInfo = isDaily ? MetaSystem.getDailyChallengeInfo() : null;
@@ -5600,7 +5618,9 @@
     const mutator = isDaily ? dailyInfo.mutator.id : null;
     const ascension = isDaily ? 1 : Number(opts.ascension || 0);
 
+    const prevCampaign = campaign;
     campaign = createDefaultCampaign({ seed, isDaily, mutator, ascension, baseEnergy: 2, isRun: true });
+    carryHubHeroLoadouts(prevCampaign, campaign);
     campaign.runActive = true;
     campaign.runNode = 0;
     campaign.openingBoonPicked = false;
@@ -7608,11 +7628,13 @@
   function startUnderpeakDescent(keepExisting = false) {
     if (!UNDERPEAK_STAGES || UNDERPEAK_STAGES.length === 0) return;
     if (!keepExisting) {
+      const prevCampaign = campaign;
       campaign = createDefaultCampaign({
         seed: `UNDERPEAK-${Date.now().toString(36).toUpperCase()}`,
         baseEnergy: 3,
         isRun: true,
       });
+      carryHubHeroLoadouts(prevCampaign, campaign);
       const corruptedPool = ['blightFangs', 'rootCrown'];
       campaign.relics = [corruptedPool[Math.floor(Math.random() * corruptedPool.length)]];
     }
@@ -7662,7 +7684,9 @@
   }
 
   function startTutorial() {
+    const prevCampaign = campaign;
     campaign = createDefaultCampaign({ baseEnergy: 3 });
+    carryHubHeroLoadouts(prevCampaign, campaign);
     campaign.runActive = false;
     loadStage(0, false, TUTORIAL_STAGE);
   }
