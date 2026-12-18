@@ -5794,3 +5794,27 @@ button:disabled {
 @media (max-width: 600px) {
   #relic-overlay .relic-icon .relic-art { --relic-size: 56px; }
 }
+
+.spire-card.rank-1 { --rank-frame: url("./assets/ui/underpeak/frame1.webp"); }
+.spire-card.rank-2 { --rank-frame: url("./assets/ui/underpeak/frame2.webp"); }
+.spire-card.rank-3 { --rank-frame: url("./assets/ui/underpeak/frame3.webp"); }
+.spire-card:is(.rank-1, .rank-2, .rank-3) {
+  background: var(--rank-frame) center / 100% 100% no-repeat, #182239;
+}
+.spire-card:is(.rank-1, .rank-2, .rank-3) :is(.card-top, .card-stars, .card-desc) {
+  background-color: rgba(22, 23, 34, 0.91);
+  border-radius: 2px;
+  padding-inline: 2px;
+}
+#end-overlay[data-result-art="surface"] { --victory-ribbon: url("./assets/ui/underpeak/banner1.webp"); }
+#end-overlay[data-result-art="underpeak"] {
+  --victory-ribbon: url("./assets/ui/underpeak/banner2.webp");
+  background: linear-gradient(#0c122029, #0c122047), url("./assets/ui/underpeak/camp.webp") center / cover no-repeat;
+}
+#end-overlay:is([data-result-art="surface"], [data-result-art="underpeak"]) #end-title {
+  background: var(--victory-ribbon) center / 100% 100% no-repeat;
+  color: #372116;
+  padding: 0.6em 12%;
+  text-shadow: 0 1px #f2daa3;
+  overflow-wrap: anywhere;
+}

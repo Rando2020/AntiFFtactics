@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v2-watercolor';
+const CACHE_NAME = 'cairnbound-v3-underpeak';
 
 const PRECACHE_URLS = [
   './',
@@ -12,6 +12,12 @@ const PRECACHE_URLS = [
   './game.js',
   './manifest.json',
   './assets/icons/relics_watercolor.png',
+  './assets/ui/underpeak/frame1.webp',
+  './assets/ui/underpeak/frame2.webp',
+  './assets/ui/underpeak/frame3.webp',
+  './assets/ui/underpeak/banner1.webp',
+  './assets/ui/underpeak/banner2.webp',
+  './assets/ui/underpeak/camp.webp',
 ];
 
 self.addEventListener('install', (event) => {
