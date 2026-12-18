@@ -1750,6 +1750,7 @@
         dom.tutorialBanner.classList.add('hidden');
         dom.endOverlay.classList.remove('hidden');
         dom.endCrest.textContent = '✦ TRAINING COMPLETE ✦';
+        dom.endOverlay.dataset.resultArt = 'surface';
         dom.endTitle.textContent = 'Ashwood Training Yard Mastered!';
         dom.endDesc.textContent =
           'You mastered Moving, Shifting & Fusing, Knockback, Elemental Melt, Class Burns, and Facing.' +
@@ -1792,6 +1793,7 @@
 
         dom.endOverlay.classList.remove('hidden');
         dom.endCrest.innerHTML = `<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="" />${state.underpeakDepth > 0 ? `▼ DEPTH -${state.underpeakDepth} CLEARED ▼` : '✦ VICTORY ✦'}`;
+        dom.endOverlay.dataset.resultArt = state.underpeakDepth > 0 ? 'underpeak' : 'surface';
         dom.endTitle.textContent = state.stage.title + ' Cleared!';
         dom.endDesc.textContent = `Warband gained +35 Renown, +${gilGain} Hacksilver & +${totalShards} ◈ Oathstones!`;
         if (state.underpeakDepth > 0) {
@@ -1807,6 +1809,7 @@
       dom.tutorialBanner.classList.add('hidden');
       dom.endOverlay.classList.remove('hidden');
       dom.endCrest.textContent = '✖ DEFEAT ✖';
+      dom.endOverlay.dataset.resultArt = '';
       dom.endTitle.textContent = 'Squad Fallen';
 
       let consolationShards = 0;
