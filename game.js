@@ -233,6 +233,7 @@
     btnSfx: document.getElementById('btn-sfx'),
     btnMusic: document.getElementById('btn-music'),
     btnHelp: document.getElementById('btn-help'),
+    btnReturnTitle: document.getElementById('btn-return-title'),
     btnCloseHelp: document.getElementById('btn-close-help'),
     partyOverlay: document.getElementById('party-overlay'),
     partyModeNote: document.getElementById('party-mode-note'),
@@ -2978,6 +2979,7 @@
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         if (e.target.closest('.shift-btn')) return;
         if (state.mode !== 'hand' || state.cardAnimLock || state.burnMode) return;
+        e.preventDefault();
         const startIdx = Number(cardEl.dataset.hidx);
         const startX = e.clientX;
         const startY = e.clientY;
@@ -2986,11 +2988,14 @@
         const pill = getOrCreateFusionPill();
 
         const onMove = (mv) => {
-          const dist = Math.hypot(mv.clientX - startX, mv.clientY - startY);
-          if (!isDragging && dist > 10) {
+          const dx = mv.clientX - startX;
+          const dy = mv.clientY - startY;
+          const dist = Math.hypot(dx, dy);
+          if (!isDragging && dist > 8) {
             isDragging = true;
             dragSuppressClick = true;
             cardEl.classList.add('is-dragging');
+            cardEl.style.zIndex = '999';
             dom.handCards.querySelectorAll('.spire-card').forEach((other) => {
               const oi = Number(other.dataset.hidx);
               if (oi !== startIdx && getFusionResult && getFusionResult(u.hand[startIdx], u.hand[oi])) {
@@ -2999,12 +3004,20 @@
             });
           }
           if (!isDragging) return;
+          cardEl.style.transform = `translate(${dx}px, ${dy - 14}px) rotate(${Math.max(-8, Math.min(8, dx * 0.05))}deg) scale(1.06)`;
+
           dom.handCards.querySelectorAll('.fuse-partner-hover').forEach((el) => el.classList.remove('fuse-partner-hover'));
           hoverTargetIdx = -1;
-          const els = document.elementsFromPoint ? document.elementsFromPoint(mv.clientX, mv.clientY) : [];
-          const targetEl = els.find((el) => el.classList && el.classList.contains('hand-card') && Number(el.dataset.idx) !== startIdx);
+          let targetEl = null;
+          dom.handCards.querySelectorAll('.spire-card').forEach((other) => {
+            if (targetEl || other === cardEl) return;
+            const r = other.getBoundingClientRect();
+            if (mv.clientX >= r.left - 8 && mv.clientX <= r.right + 8 && mv.clientY >= r.top - 16 && mv.clientY <= r.bottom + 16) {
+              targetEl = other;
+            }
+          });
           if (targetEl) {
-            const ti = Number(targetEl.dataset.idx);
+            const ti = Number(targetEl.dataset.hidx);
             const res = getFusionResult ? getFusionResult(u.hand[startIdx], u.hand[ti]) : null;
             if (res) {
               hoverTargetIdx = ti;
@@ -3024,6 +3037,8 @@
           window.removeEventListener('pointerup', onUp);
           window.removeEventListener('pointercancel', onUp);
           cardEl.classList.remove('is-dragging');
+          cardEl.style.transform = '';
+          cardEl.style.zIndex = '';
           dom.handCards.querySelectorAll('.fuse-partner-valid, .fuse-partner-hover').forEach((el) => {
             el.classList.remove('fuse-partner-valid', 'fuse-partner-hover');
           });
@@ -8016,6 +8031,28 @@
     dom.btnMusic.textContent = on ? 'BGM: ON' : 'BGM: OFF';
   });
   dom.btnHelp.addEventListener('click', () => { SFX.cursor(); dom.helpOverlay.classList.remove('hidden'); });
+  if (dom.btnReturnTitle) {
+    dom.btnReturnTitle.addEventListener('click', () => {
+      SFX.cancel();
+      hideBattleControls();
+      dom.topHud.classList.add('hidden');
+      dom.combatLog.classList.add('hidden');
+      dom.activeCard.classList.add('hidden');
+      dom.forecastCard.classList.add('hidden');
+      dom.tutorialBanner.classList.add('hidden');
+      dom.fxLabPanel.classList.add('hidden');
+      dom.endOverlay.classList.add('hidden');
+      if (vfx3d.setStageDim) vfx3d.setStageDim(0);
+      if (SFX.startMusic) SFX.startMusic('hub');
+      state.stage = null;
+      state.mode = 'title';
+      state.isTutorial = false;
+      state.isFxLab = false;
+      state.underpeakDepth = 0;
+      dom.titleOverlay.classList.remove('hidden');
+      refreshHubUI();
+    });
+  }
   dom.btnCloseHelp.addEventListener('click', () => { SFX.confirm(); dom.helpOverlay.classList.add('hidden'); });
 
   document.querySelectorAll('.stage-btn[data-stage]').forEach((btn) => {

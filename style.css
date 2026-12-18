@@ -645,6 +645,10 @@ button:disabled {
     inset 0 1px 0 rgba(255, 250, 230, 0.2),
     0 5px 12px rgba(0, 0, 0, 0.68);
   position: relative;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
   will-change: transform, box-shadow;
   transition:
     transform 0.22s var(--spring-snappy),
@@ -2834,14 +2838,15 @@ button:disabled {
 
 .hand-card.is-dragging,
 .spire-card.is-dragging {
-  transform: translateY(-16px) rotate(-3deg) scale(1.06);
+  cursor: grabbing;
+  transition: none !important;
   border-color: #00f0ff;
   box-shadow:
     0 0 0 2px rgba(255, 224, 102, 0.85),
     0 0 24px rgba(0, 240, 255, 0.8),
     0 18px 34px rgba(0, 0, 0, 0.85);
   pointer-events: none;
-  z-index: 25;
+  z-index: 999;
   opacity: 0.94;
 }
 
@@ -2923,7 +2928,7 @@ button:disabled {
   color: #24160c;
   text-align: center;
   pointer-events: none;
-  z-index: 32;
+  z-index: 9999;
   animation: dockPopIn 0.16s var(--spring-snappy) both;
 }
 
