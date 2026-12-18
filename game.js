@@ -329,7 +329,7 @@
     popups: [],
     projectiles: [],
     shakeTimer: 0,
-    stats: { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0 },
+    stats: { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0, fusions: 0, crystals: 0, maxHit: 0 },
     tick: 0,
     partyModal: { open: false, tab: 'status', selectedId: 'p_vance' },
     draft: { heroId: 'p_vance', choices: [] },
@@ -783,6 +783,9 @@
           unit.hand.splice(i, 2, merged);
           mergedAny = true;
 
+          if (unit.team === 'player' && state.stats) {
+            state.stats.fusions = (state.stats.fusions || 0) + 1;
+          }
           // Enemy passive: Vigilant Perch (+8 Block on merge)
           if (unit.passive === 'vigilantAim') {
             addUnitBlock(unit, 8);
@@ -1359,12 +1362,23 @@
               const prev = previewActionOnUnit(aiUnit, u, spec);
               score += prev.amount * (prev.hit / 100);
               if (u.hp + u.block <= prev.amount) score += 45;
+              if (u.hp / u.maxHp < 0.5) score += 14;
+              if ((u.block || 0) === 0) score += 6;
+              if (spec.type !== 'mag' && getAttackAngleBonus(aiUnit, u).label) score += 8;
+              const uTile = getTile(u.x, u.y);
+              if (uTile && tileH > uTile.height) {
+                score += (tileH - uTile.height) * (aiUnit.job === 'crossbow' || aiUnit.job === 'darkmage' ? 10 : 6);
+              }
             } else if (u.team === 'enemy' && spec.aoe) {
               score -= 22;
             }
           }
 
           if (hitsEnemy) {
+            const tileProp = getPropAt(mx, my);
+            if (tileProp && !tileProp.collected && tileProp.kind === 'crystal' && tileProp.crystalRarity) {
+              score += 12;
+            }
             score += tileH * 2 + ((spec.rank || 1) - 1) * 8;
             if (!bestPlan || score > bestPlan.score) {
               bestPlan = { score, path, act, spec, tx, ty, primaryTarget };
@@ -1587,7 +1601,13 @@
 
     const enemies = state.stage.buildEnemies();
     const ascMult = campaign.runActive && !state.isTutorial ? 1 + (campaign.ascension || 0) * 0.12 : 1;
+    const floorDepth = state.isTutorial ? 0 : Math.min(6, (state.underpeakDepth || 0) > 0 ? state.underpeakDepth : state.stageIndex || 0);
+    const floorScale = 1 + floorDepth * 0.08;
     enemies.forEach((e) => {
+      if (floorScale > 1) {
+        e.atk = Math.round(e.atk * floorScale);
+        e.mag = Math.round((e.mag || 12) * floorScale);
+      }
       if (isElite) {
         e.maxHp = Math.round(e.maxHp * 1.15);
         e.atk = Math.round(e.atk * 1.12);
@@ -1635,7 +1655,7 @@
     state.hazards.clear();
     state.tileDecals.clear();
     state.cineZoom = 1;
-    state.stats = { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0, combos: 0 };
+    state.stats = { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0, combos: 0, fusions: 0, crystals: 0, maxHit: 0 };
     state.hoverTile = { x: players[0].x, y: players[0].y };
 
     dom.titleOverlay.classList.add('hidden');
@@ -1851,19 +1871,23 @@
       }
 
       dom.endStats.innerHTML = `
-        <div><b>${state.stats.rounds}</b>Turns</div>
-        <div><b>${state.stats.dmgDealt}</b>Damage</div>
-        <div><b>${state.stats.kos}</b>KOs</div>
-        <div><b>+${consolationShards}◈</b>Oathstones</div>
+        <div class="run-recap-grid">
+          <div class="run-recap-stat"><b>${state.stats.kos || 0}</b><span>KOs</span></div>
+          <div class="run-recap-stat"><b>${state.stats.fusions || 0}</b><span>Fusions</span></div>
+          <div class="run-recap-stat"><b>${state.stats.crystals || 0}</b><span>Crystals</span></div>
+          <div class="run-recap-stat"><b>${state.stats.maxHit || 0}</b><span>Peak Hit</span></div>
+        </div>
       `;
       return;
     }
 
     dom.endStats.innerHTML = `
-      <div><b>${state.stats.rounds}</b>Turns</div>
-      <div><b>${state.stats.dmgDealt}</b>Damage</div>
-      <div><b>${state.stats.kos}</b>KOs</div>
-      <div><b>+${state.stats.jpEarned}</b>Renown</div>
+      <div class="run-recap-grid">
+        <div class="run-recap-stat"><b>${state.stats.kos || 0}</b><span>KOs</span></div>
+        <div class="run-recap-stat"><b>${state.stats.fusions || 0}</b><span>Fusions</span></div>
+        <div class="run-recap-stat"><b>${state.stats.crystals || 0}</b><span>Crystals</span></div>
+        <div class="run-recap-stat"><b>${state.stats.maxHit || 0}</b><span>Peak Hit</span></div>
+      </div>
     `;
   }
 
@@ -2749,6 +2773,7 @@
     // 5-Tier Rimeglass Crystal Pickup + 1-Slot Carried Oath Card
     if (prop.kind === 'crystal' && prop.crystalRarity) {
       prop.collected = true;
+      if (state.stats) state.stats.crystals = (state.stats.crystals || 0) + 1;
       const tiers = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
       let tierIdx = Math.max(0, tiers.indexOf(prop.crystalRarity));
       if (unit.job === 'cairncaller') {
@@ -3109,6 +3134,7 @@
                 _justMerged: true,
               };
               u.hand.splice(insertAt, 0, fusedCard);
+              if (state.stats) state.stats.fusions = (state.stats.fusions || 0) + 1;
               SFX.merge(fusedCard.rank);
               if (res.type === 'evolution' && SFX.playCrystalChime) SFX.playCrystalChime('rare');
               spawnPopup(u, `✦ EVOLVED: ${res.label.toUpperCase()}!`, '#8bf7ff', -16);
@@ -4108,6 +4134,7 @@
 
         if (unit.team === 'player' && tgt.team === 'enemy') {
           state.stats.dmgDealt += rawDmg;
+          state.stats.maxHit = Math.max(state.stats.maxHit || 0, rawDmg);
           totalJp += 15;
           totalExp += 20;
         }
@@ -4312,6 +4339,15 @@
         if (bestPlan.path.length > 1) {
           await executeMove(aiUnit, bestPlan.path);
           if (checkBattleEnd() || aiUnit.ko || aiUnit.crystallized) return;
+          const steppedProp = getPropAt(aiUnit.x, aiUnit.y);
+          if (steppedProp && !steppedProp.collected && steppedProp.kind === 'crystal' && steppedProp.crystalRarity) {
+            steppedProp.collected = true;
+            const healAmt = Math.max(10, Math.round(aiUnit.maxHp * 0.2));
+            aiUnit.hp = Math.min(aiUnit.maxHp, aiUnit.hp + healAmt);
+            SFX.ko();
+            spawnPopup(aiUnit, `SHATTERED CAIRN +${healAmt}!`, '#ff5e7a', -16);
+            addLog(`☠ ${aiUnit.name} shattered a Rimeglass Crystal (+${healAmt} HP)!`, 'enemy');
+          }
           await sleep(160);
         }
         await executeAction(aiUnit, bestPlan.act, bestPlan.tx, bestPlan.ty);
