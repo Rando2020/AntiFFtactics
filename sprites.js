@@ -3814,10 +3814,17 @@
 
   // ===== CUSTOM HIGH-DETAIL PNG SPRITE & PROP PIPELINE (with instant procedural fallback) =====
   const CUSTOM_SPRITE_PATHS = {
+    squire: './assets/sprites/squire.png',
     knight: './assets/sprites/knight.png',
-    archer: './assets/sprites/archer.png',
-    blackmage: './assets/sprites/blackmage.png',
     whitemage: './assets/sprites/whitemage.png',
+    blackmage: './assets/sprites/blackmage.png',
+    archer: './assets/sprites/archer.png',
+    dragoon: './assets/sprites/dragoon.png',
+    monk: './assets/sprites/monk.png',
+    ninja: './assets/sprites/ninja.png',
+    timemage: './assets/sprites/timemage.png',
+    samurai: './assets/sprites/samurai.png',
+    chemist: './assets/sprites/chemist.png',
     cairncaller: './assets/sprites/cairncaller.png',
     brigand: './assets/sprites/brigand.png',
     crossbow: './assets/sprites/crossbow.png',

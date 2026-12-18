@@ -1017,22 +1017,22 @@
       altarRelicUsed: false,
       roster: [
         {
-          id: 'p_vance', name: 'Gunnar', job: 'knight', crossJob: null, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
+          id: 'p_vance', name: 'Gunnar', job: 'knight', crossJob: null, subJob: null, unlockedNodes: {}, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
           deck: makeDeckFromJob('knight'),
           equip: { weapon: 'broadSword', armor: 'leatherVest', accessory: 'powerWrist' },
         },
         {
-          id: 'p_lyra', name: 'Signe', job: 'archer', crossJob: null, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
+          id: 'p_lyra', name: 'Signe', job: 'archer', crossJob: null, subJob: null, unlockedNodes: {}, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
           deck: makeDeckFromJob('archer'),
           equip: { weapon: 'longbow', armor: 'rangerCloak', accessory: 'featherBoots' },
         },
         {
-          id: 'p_mordecai', name: 'Mikkel', job: 'blackmage', crossJob: null, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
+          id: 'p_mordecai', name: 'Mikkel', job: 'blackmage', crossJob: null, subJob: null, unlockedNodes: {}, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
           deck: makeDeckFromJob('blackmage'),
           equip: { weapon: 'oakStaff', armor: 'sageRobe', accessory: 'aetherRing' },
         },
         {
-          id: 'p_elara', name: 'Hilda', job: 'whitemage', crossJob: null, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
+          id: 'p_elara', name: 'Hilda', job: 'whitemage', crossJob: null, subJob: null, unlockedNodes: {}, unlockedPassives: [], level: 1, exp: 0, jp: 45, hpPersist: null,
           deck: makeDeckFromJob('whitemage'),
           equip: { weapon: 'oakStaff', armor: 'sageRobe', accessory: 'hermesShoes' },
         },
@@ -1077,12 +1077,29 @@
     const stats = computeHeroStats(hero);
     const j = JOBS[hero.job] || JOBS.squire;
     const startHp = carryHp && hero.hpPersist !== null ? Math.max(1, Math.min(stats.hp, hero.hpPersist)) : stats.hp;
+    const baseDeck = hero.deck.map((c) => ({ ...c, rank: 1 }));
+    const subJobId = hero.subJob && hero.subJob !== hero.job && JOBS[hero.subJob] ? hero.subJob : null;
+    if (subJobId) {
+      const subSkills = (JOBS[subJobId].skills || []).slice(0, 2);
+      subSkills.forEach((cid, sIdx) => {
+        if (CARDS[cid]) {
+          baseDeck.push({
+            uid: `sub_${subJobId}_${cid}_${sIdx}`,
+            cardId: cid,
+            rank: 1,
+            upgraded: false,
+            fromSubJob: true,
+          });
+        }
+      });
+    }
+    const subJobData = subJobId ? JOBS[subJobId] : null;
     const u = createUnit({
       id: hero.id,
       heroRef: hero,
       name: hero.name,
       job: hero.job,
-      jobTitle: j.name,
+      jobTitle: subJobData ? `${j.name} / ${subJobData.name}` : j.name,
       team: 'player',
       x: pos.x,
       y: pos.y,
@@ -1090,9 +1107,9 @@
       hp: startHp,
       maxHp: stats.hp,
       mp: stats.mp,
-      atk: stats.atk,
-      mag: stats.mag,
-      def: stats.def,
+      atk: stats.atk + (subJobData && subJobData.atk >= 15 ? 2 : 0),
+      mag: stats.mag + (subJobData && subJobData.mag >= 15 ? 2 : 0),
+      def: stats.def + (subJobData && subJobData.def >= 10 ? 1 : 0),
       spd: stats.spd,
       move: stats.move,
       jump: stats.jump,
@@ -1101,7 +1118,7 @@
       attackType: stats.attackType,
       ct: ctStart,
       maxEnergy,
-      deck: hero.deck.map((c) => ({ ...c, rank: 1 })),
+      deck: baseDeck,
     });
     u.block = stats.startShield || 0;
     u.critBonus = stats.critBonus || 0;

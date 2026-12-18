@@ -2571,27 +2571,98 @@
     applyDisplacement(attacker, target, dx, dy, 1, 'PULLED!');
   }
 
+  function showBossPhaseBanner(title, quote, isUnderpeak = false) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const existing = document.querySelector('.boss-phase-banner');
+    if (existing) existing.remove();
+    const el = document.createElement('div');
+    el.className = `boss-phase-banner ${isUnderpeak ? 'underpeak-phase' : 'frost-phase'}`;
+    el.innerHTML = `<div class="bpb-title">${escapeHtml(title)}</div><div class="bpb-quote">“${escapeHtml(quote)}”</div>`;
+    document.body.appendChild(el);
+    setTimeout(() => {
+      if (el.parentNode) el.remove();
+    }, 2800);
+  }
+
   function checkBossPhaseTwo(tgt) {
-    if (!tgt || !tgt.boss || tgt.phase2Triggered || tgt.ko || tgt.hp <= 0) return;
+    const isBossUnit = !!(tgt && (tgt.boss || tgt.isBoss || tgt.job === 'duskknight'));
+    if (!isBossUnit || tgt.phase2Triggered || tgt.ko || tgt.hp <= 0) return;
     if (tgt.hp <= tgt.maxHp * 0.5) {
       tgt.phase2Triggered = true;
-      tgt.block += 22;
+      tgt.atk = Math.round(tgt.atk * 1.2);
+      tgt.mag = Math.round(tgt.mag * 1.2);
+      tgt.block += 18;
+      tgt.buffs.slow = 0;
+      tgt.buffs.atkDown = 0;
+      tgt.buffs.defDown = 0;
       tgt.buffs.atkUp = 3;
       tgt.ct = Math.min(95, tgt.ct + 35);
       drawCards(tgt, 2, false);
-      state.shakeTimer = 14;
-      vfx3d.triggerHitStop(5);
+      state.shakeTimer = 16;
+      vfx3d.triggerHitStop(6);
+
+      const sid = state.stage?.id || '';
+      const isUnderpeak = sid.startsWith('underpeak') || sid === 'volcanicForge' || state.underpeakDepth > 0;
+      const elem = isUnderpeak ? 'fire' : 'ice';
+      const elemColor = isUnderpeak ? '#ff6b2b' : '#7ce8ff';
       const t = getTile(tgt.x, tgt.y);
-      vfx3d.spawnSpell('dark', [tileToScreen(tgt.x, tgt.y, t ? t.height : 0)], null, 3);
-      SFX.relicUnlock();
-      spawnPopup(tgt, '☠ PHASE II ENRAGE!', '#ff2e97', -18);
-      const quote = state.stage && BOSS_PHASE2_QUOTES[state.stage.id];
-      addLog(
-        quote
-          ? `☠ ${tgt.name}: "${quote}" (+22 Block, ATK+, +35 CT)`
-          : `☠ BOSS PHASE II: ${tgt.name} unleashes Warlord Fury (+22 Block, ATK+, +35 CT)!`,
-        'enemy'
-      );
+      const bPt = tileToScreen(tgt.x, tgt.y, t ? t.height : 0);
+
+      vfx3d.spawnSpell(isUnderpeak ? 'fire' : 'ice', [bPt], null, 3);
+      if (vfx3d.triggerShockwave) vfx3d.triggerShockwave(bPt.sx, bPt.sy, elemColor, 1.35, 130);
+      if (vfx3d.triggerChromaticSplit) vfx3d.triggerChromaticSplit(1.0, 320);
+      if (vfx3d.spawnGroundSigil) vfx3d.spawnGroundSigil(bPt.sx, bPt.sy, elem, 3, 720);
+      if (vfx3d.setWeather) vfx3d.setWeather(isUnderpeak ? 'embers' : 'snow');
+      if (SFX.playShockwaveImpact) SFX.playShockwaveImpact(elem, 3, true);
+      else SFX.relicUnlock();
+
+      // Convert up to 3 nearby open tiles into elemental hazards
+      let hazCount = 0;
+      for (let dy = -2; dy <= 2 && hazCount < 3; dy++) {
+        for (let dx = -2; dx <= 2 && hazCount < 3; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = tgt.x + dx;
+          const ny = tgt.y + dy;
+          const nt = getTile(nx, ny);
+          if (!nt || !TERRAIN_INFO[nt.terrain]?.walkable) continue;
+          const hk = tileKey(nx, ny);
+          if (!state.hazards.has(hk)) {
+            state.hazards.set(hk, { kind: isUnderpeak ? 'fire' : 'frost', turns: 4 });
+            hazCount++;
+          }
+        }
+      }
+
+      // Queue signature telegraphed ★★★ AoE Boss Spell on densest hero cluster
+      const livingHeroes = state.units.filter((u) => u.team === 'player' && !u.ko && !u.crystallized);
+      if (livingHeroes.length > 0) {
+        let bestTarget = livingHeroes[0];
+        let bestCluster = -1;
+        for (const h of livingHeroes) {
+          const cnt = livingHeroes.filter((o) => manhattan(h.x, h.y, o.x, o.y) <= 1).length;
+          if (cnt > bestCluster) {
+            bestCluster = cnt;
+            bestTarget = h;
+          }
+        }
+        tgt.bossTelegraph = {
+          x: bestTarget.x,
+          y: bestTarget.y,
+          aoe: 1,
+          name: isUnderpeak ? 'Ignisorn' : 'Glacisorn',
+          element: elem,
+          turnsLeft: 1,
+        };
+      }
+
+      const quote =
+        (state.stage && BOSS_PHASE2_QUOTES[state.stage.id]) ||
+        (isUnderpeak
+          ? "THE MOUNTAIN'S HEART AWAKENS — BURN IN ASH AND ROOT!"
+          : 'THE STILL SOLSTICE BREAKS — WITNESS THE FROZEN OATH!');
+      showBossPhaseBanner(`☠ PHASE II: ${tgt.name.toUpperCase()} ☠`, quote, isUnderpeak);
+      spawnPopup(tgt, '☠ PHASE II AWAKENED!', '#ff2e97', -18);
+      addLog(`☠ ${tgt.name}: "${quote}" (+20% ATK/MAG, +18 Shield, ★★★ ${tgt.bossTelegraph?.name || 'Spell'} Incoming!)`, 'enemy');
     }
   }
 
@@ -3832,6 +3903,28 @@
       if (!state.stage || state.mode === 'ended' || checkBattleEnd()) return;
       if (aiUnit.ko || aiUnit.crystallized) return;
 
+      if (aiUnit.bossTelegraph) {
+        const bt = aiUnit.bossTelegraph;
+        aiUnit.bossTelegraph = null;
+        const bossCard = {
+          id: bt.element === 'fire' ? 'fire' : 'blizzard',
+          name: bt.name,
+          displayName: bt.name,
+          type: 'mag',
+          power: 1.45,
+          aoe: bt.aoe || 1,
+          rank: 3,
+          vfxTier: 3,
+          vfx: bt.element === 'fire' ? 'fire' : 'ice',
+          target: 'enemy',
+          status: bt.element === 'fire' ? 'defDown' : 'slow',
+        };
+        addLog(`☠ ${aiUnit.name} unleashes ★★★ ${bt.name}!`, 'enemy');
+        await executeAction(aiUnit, { kind: 'card', card: bossCard, handIdx: -1 }, bt.x, bt.y);
+        await sleep(220);
+        return;
+      }
+
       const bestPlan = evaluateBestEnemyAction(aiUnit);
       const livingPlayers = state.units.filter((u) => u.team === 'player' && !u.ko && !u.crystallized);
       if (livingPlayers.length === 0) return;
@@ -4495,6 +4588,27 @@
           if (aoeSet.has(k)) {
             fillQuad(quad, sx, sy, 0.12, isHoveredEnemy ? 'rgba(255, 65, 85, 0.38)' : 'rgba(255, 65, 85, 0.15)');
             if (isHoveredEnemy) strokeQuad(quad, sx, sy, 0.12, '#ff6b78');
+          }
+        }
+      }
+    }
+
+    // Boss Phase II Telegraphed ★★★ AoE Danger Zone
+    for (const bu of state.units) {
+      if (!bu.ko && !bu.crystallized && bu.bossTelegraph) {
+        const bt = bu.bossTelegraph;
+        const btSet = computeAoeTiles(bt.x, bt.y, bt.aoe || 1);
+        if (btSet.has(k)) {
+          const pulse = 0.34 + 0.2 * Math.sin(state.tick * 0.24);
+          fillQuad(quad, sx, sy, 0.06, bt.element === 'fire' ? `rgba(255, 64, 48, ${pulse})` : `rgba(0, 224, 255, ${pulse})`);
+          strokeQuad(quad, sx, sy, 0.06, bt.element === 'fire' ? '#ff9944' : '#8bf7ff');
+          if (x === bt.x && y === bt.y) {
+            ctx.font = 'bold 9px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#090c17';
+            ctx.fillText(`★★★ ${bt.name.toUpperCase()}`, Math.round(sx + 1), Math.round(sy - 14));
+            ctx.fillStyle = bt.element === 'fire' ? '#ffd859' : '#8bf7ff';
+            ctx.fillText(`★★★ ${bt.name.toUpperCase()}`, Math.round(sx), Math.round(sy - 15));
           }
         }
       }
@@ -6491,10 +6605,45 @@
 
     const passive = curJob.jpPassive;
     const hasPassive = passive && heroHasPassive(hero, passive.id);
+    if (!hero.unlockedNodes) hero.unlockedNodes = {};
+    const curSubJob = hero.subJob || hero.crossJob || '';
     const crossOptions = Object.values(JOBS)
       .filter((j) => j.id !== hero.job && isJobUnlocked(j.id))
-      .map((j) => `<option value="${j.id}" ${hero.crossJob === j.id ? 'selected' : ''}>${j.name} (${(j.quadrants || []).join('/')})</option>`)
+      .map((j) => `<option value="${j.id}" ${curSubJob === j.id ? 'selected' : ''}>${j.name} (${(j.quadrants || []).join('/')})</option>`)
       .join('');
+
+    // Visual Job Skill Tree (3 skill nodes + Passive capstone with live ★→★★→★★★ Fusion Preview)
+    const nodeCosts = [25, 35, 45];
+    const skillNodesHtml = (curJob.skills || [])
+      .slice(0, 3)
+      .map((cid, nIdx) => {
+        const cardBase = CARDS[cid];
+        if (!cardBase) return '';
+        const nodeKey = `${curJob.id}:${cid}`;
+        const isUnlocked = !!hero.unlockedNodes[nodeKey];
+        const cost = nodeCosts[nIdx] || 35;
+        const r1 = cardBase.ranks[0];
+        const r2 = cardBase.ranks[1] || r1;
+        const r3 = cardBase.ranks[2] || r2;
+        const fmtTier = (r, stars) =>
+          `${stars} ${r.name}${r.power ? ` (${Math.round(r.power * 100)}%)` : r.block ? ` (+${r.block} BLK)` : ''}${r.aoe ? ' AoE' : ''}`;
+        return `
+          <div class="skill-node ${isUnlocked ? 'unlocked mastered' : ''}">
+            <div class="skill-node-head">
+              <strong>${escapeHtml(r1.name)}</strong>
+              ${isUnlocked ? '<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="Mastered" style="width:24px;height:24px;" />' : `<span class="skill-cost">${cost} RN</span>`}
+            </div>
+            <div class="fusion-preview-strip">
+              <span>${escapeHtml(fmtTier(r1, '★'))}</span> → <span>${escapeHtml(fmtTier(r2, '★★'))}</span> → <span>${escapeHtml(fmtTier(r3, '★★★'))}</span>
+            </div>
+            ${
+              isUnlocked
+                ? '<div class="skill-node-status">✓ MASTERED (+2 in Deck)</div>'
+                : `<button class="primary-btn" data-unlock-node="${nodeKey}" data-node-cid="${cid}" data-node-cost="${cost}" ${inBattle || hero.jp < cost ? 'disabled' : ''}>Unlock (+2 Cards • ${cost} RN)</button>`
+            }
+          </div>`;
+      })
+      .join('<div class="skill-node-connector" aria-hidden="true">→</div>');
 
     const deckRows = hero.deck
       .map((inst, idx) => {
@@ -6551,14 +6700,23 @@
               : `<button id="btn-unlock-passive" class="primary-btn" style="padding:3px 8px;font-size:10px;" ${hero.jp < passive.cost ? 'disabled' : ''}>Learn Passive (${passive.cost} RN)</button>`
           }
         </div>
-        <div class="job-meta-box">
-          <strong>◈ Cross-Job Prism (Draft Pool)</strong>
-          <div style="margin-bottom:4px;color:var(--fft-muted);">Draft cards from a second job to cover your downfall:</div>
-          <select id="sel-cross-job" style="width:100%;background:#111936;color:#f3efe0;border:1px solid rgba(214,182,105,0.5);padding:4px 6px;font-size:11px;" ${inBattle ? 'disabled' : ''}>
+        <div class="job-meta-box subjob-bar">
+          <div class="dual-crest-wrap">
+            <img class="job-crest-icon" src="${getJobCrestPath(curJob.id)}" alt="${escapeHtml(curJob.name)}" />
+            <span style="font-weight:700;">+</span>
+            ${curSubJob ? `<img class="job-crest-icon" src="${getJobCrestPath(curSubJob)}" alt="" />` : '<span style="opacity:0.6;font-size:11px;">No Sub-Job</span>'}
+          </div>
+          <strong>◈ Secondary Cross-Job Deck Slot</strong>
+          <div style="margin-bottom:4px;color:var(--fft-muted);">Blends 2 signature cards &amp; stat flavor into battle deck (zero deck bloat):</div>
+          <select id="sel-cross-job" style="width:100%;padding:4px 6px;font-size:11px;" ${inBattle ? 'disabled' : ''}>
             <option value="">— None (Pure ${escapeHtml(curJob.name)}) —</option>
             ${crossOptions}
           </select>
         </div>
+      </div>
+      <div class="status-panel" style="margin-bottom:10px;">
+        <h3>✦ ${escapeHtml(curJob.name)} Skill Tree &amp; Fusion Mastery (${hero.jp} RN)</h3>
+        <div class="skill-tree-grid">${skillNodesHtml}</div>
       </div>
       <div class="status-panel">
         <h3>Character Deck (Switch Job resets base cards; Renown Passives &amp; Upgrades persist!)</h3>
@@ -6593,9 +6751,33 @@
     if (crossSel && !inBattle) {
       crossSel.addEventListener('change', () => {
         hero.crossJob = crossSel.value || null;
+        hero.subJob = crossSel.value || null;
         SFX.cursor();
+        renderPartyModal();
       });
     }
+
+    dom.partyTabContent.querySelectorAll('button[data-unlock-node]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nodeKey = btn.dataset.unlockNode;
+        const cid = btn.dataset.nodeCid;
+        const cost = Number(btn.dataset.nodeCost || 35);
+        if (!hero.unlockedNodes) hero.unlockedNodes = {};
+        if (hero.unlockedNodes[nodeKey] || hero.jp < cost || !CARDS[cid]) return;
+        hero.jp -= cost;
+        hero.unlockedNodes[nodeKey] = true;
+        for (let k = 0; k < 2; k++) {
+          hero.deck.push({
+            uid: `tree_${cid}_${k}_${Math.floor(rand() * 1e6).toString(36)}`,
+            cardId: cid,
+            rank: 1,
+            upgraded: false,
+          });
+        }
+        SFX.victory();
+        renderPartyModal();
+      });
+    });
 
     if (!inBattle) {
       dom.partyTabContent.querySelectorAll('.job-card').forEach((btn) => {
