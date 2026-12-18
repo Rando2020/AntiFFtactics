@@ -2671,6 +2671,122 @@ button:disabled {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.92);
 }
 
+/* ==========================================================================
+   Sprint 30 — Tactical Enemy Counter-Trait Pills & 5-Tier Crystal Rarities
+   ========================================================================== */
+.trait-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  margin-right: 3px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  line-height: 1.25;
+  background: rgba(24, 34, 62, 0.92);
+  border: 1px solid rgba(214, 182, 105, 0.58);
+  color: #f6ebd1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.trait-pill.trait-thorns,
+.trait-thorns {
+  background: rgba(34, 52, 22, 0.94);
+  border-color: #84cc16;
+  color: #d9f99d;
+  box-shadow: 0 0 8px rgba(132, 204, 22, 0.28);
+}
+
+.trait-pill.trait-ward,
+.trait-ward {
+  background: rgba(34, 22, 66, 0.94);
+  border-color: #a855f7;
+  color: #e9d5ff;
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.34);
+}
+
+.trait-pill.trait-veil,
+.trait-veil {
+  background: rgba(68, 22, 24, 0.94);
+  border-color: #f97316;
+  color: #fed7aa;
+  box-shadow: 0 0 8px rgba(249, 115, 22, 0.34);
+}
+
+.trait-pill.trait-parry,
+.trait-parry {
+  background: rgba(24, 38, 58, 0.94);
+  border-color: #94a3b8;
+  color: #e2e8f0;
+  box-shadow: 0 0 8px rgba(148, 163, 184, 0.3);
+}
+
+.trait-pill.trait-sniper,
+.trait-sniper {
+  background: rgba(16, 46, 56, 0.94);
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+.trait-pill.trait-buckler,
+.trait-buckler {
+  background: rgba(54, 40, 18, 0.94);
+  border-color: #eab308;
+  color: #fef08a;
+}
+
+/* 5-Tier Rimeglass Crystal Rarity Badges & Toasts */
+.rarity-common,
+.rarity-uncommon,
+.rarity-rare,
+.rarity-epic,
+.rarity-legendary {
+  border-style: solid;
+  border-width: 1.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.rarity-common {
+  background: rgba(22, 34, 52, 0.94);
+  border-color: #e2f5ff;
+  color: #e2f5ff;
+  box-shadow: 0 0 8px rgba(226, 245, 255, 0.35);
+}
+
+.rarity-uncommon {
+  background: rgba(14, 46, 32, 0.95);
+  border-color: #4ade80;
+  color: #bbf7d0;
+  box-shadow: 0 0 10px rgba(74, 222, 128, 0.42);
+}
+
+.rarity-rare {
+  background: rgba(12, 38, 62, 0.95);
+  border-color: #38bdf8;
+  color: #bae6fd;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+}
+
+.rarity-epic {
+  background: rgba(44, 18, 68, 0.96);
+  border-color: #c084fc;
+  color: #f3e8ff;
+  box-shadow: 0 0 14px rgba(192, 132, 252, 0.58);
+}
+
+.rarity-legendary {
+  background: linear-gradient(90deg, rgba(72, 44, 10, 0.96) 0%, rgba(116, 70, 14, 0.96) 50%, rgba(72, 44, 10, 0.96) 100%);
+  border-color: #fbbf24;
+  color: #fef3c7;
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.74), 0 0 28px rgba(255, 218, 107, 0.32);
+  text-shadow: 0 0 8px rgba(251, 191, 36, 0.65);
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -4570,6 +4686,11 @@ button:disabled {
     font-size: 11px;
   }
 
+  .trait-pill {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
+
   .draft-hero-btn {
     min-height: 38px;
   }
@@ -5247,6 +5368,11 @@ button:disabled {
   .boss-phase-banner .boss-phase-quote {
     font-size: 11px;
   }
+
+  .trait-pill {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
 }
 
 /* 1080p Full-HD Polish */
@@ -5375,6 +5501,7 @@ button:disabled {
   .venn-quad-head { font-size: 13.5px; }
   .save-transfer-row { padding: 12px 15px; gap: 10px; }
   .save-transfer-row button { font-size: 13.5px; padding: 8px 15px; }
+  .trait-pill { font-size: 12px; padding: 3px 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

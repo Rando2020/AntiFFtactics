@@ -743,6 +743,55 @@
         { name: "Muld's Quake", power: 2.65, block: 30, knockback: 1, aoe: 2, status: 'defDown', desc: '3×3 underpeak quake (265% MAG), Knockback + 30 Blk!' },
       ],
     },
+    cinderPhase: {
+      id: 'cinderPhase', isCrystalCard: true, category: 'defend', cost: 1, type: 'block', target: 'self', rangeMin: 0, rangeMax: 0, aoe: 1, vfx: 'fire',
+      ranks: [
+        { name: 'Cinder Phase', power: 0, block: 8, desc: '+8 Block & scorch adjacent enemies with Fire.' },
+        { name: 'Cinder Phase II', power: 0, block: 13, desc: '+13 Block & scorch adjacent enemies with Fire.' },
+        { name: 'Cinder Phase III', power: 0, block: 18, desc: '+18 Block & scorch adjacent enemies with Fire.' },
+      ],
+    },
+    runeMirror: {
+      id: 'runeMirror', isCrystalCard: true, category: 'defend', cost: 1, type: 'block', target: 'self', rangeMin: 0, rangeMax: 0, aoe: 0, vfx: 'buff', buff: 'defUp',
+      ranks: [
+        { name: 'Rune Mirror', power: 0, block: 10, desc: '+10 Block & Rune Ward (DEF+).' },
+        { name: 'Rune Mirror II', power: 0, block: 15, desc: '+15 Block & Rune Ward (DEF+).' },
+        { name: 'Rune Mirror III', power: 0, block: 22, desc: '+22 Block & Rune Ward (DEF+).' },
+      ],
+    },
+    brambleGuard: {
+      id: 'brambleGuard', isCrystalCard: true, category: 'defend', cost: 1, type: 'block', target: 'self', rangeMin: 0, rangeMax: 0, aoe: 0, vfx: 'block',
+      ranks: [
+        { name: 'Bramble Guard', power: 0, block: 10, desc: '+10 Block & Thorns 5 this turn.' },
+        { name: 'Bramble Guard II', power: 0, block: 15, desc: '+15 Block & Thorns 8 this turn.' },
+        { name: 'Bramble Guard III', power: 0, block: 22, desc: '+22 Block & Thorns 12 this turn.' },
+      ],
+    },
+    graveStep: {
+      id: 'graveStep', isCrystalCard: true, category: 'utility', cost: 1, type: 'utility', target: 'self', rangeMin: 0, rangeMax: 0, aoe: 0, vfx: 'buff',
+      ranks: [
+        { name: 'Grave Step', power: 0, moveBoost: 2, block: 8, desc: '+2 Move & +8 Block.' },
+        { name: 'Grave Step II', power: 0, moveBoost: 3, block: 12, desc: '+3 Move & +12 Block.' },
+        { name: 'Grave Step III', power: 0, moveBoost: 4, block: 18, desc: '+4 Move & +18 Block.' },
+      ],
+    },
+    tailwindVault: {
+      id: 'tailwindVault', isCrystalCard: true, category: 'utility', cost: 1, type: 'utility', target: 'self', rangeMin: 0, rangeMax: 0, aoe: 0, vfx: 'buff',
+      ranks: [
+        { name: 'Tailwind Vault', power: 0, moveBoost: 3, energyGain: 1, desc: '+3 Move & +1 Energy this turn.' },
+        { name: 'Tailwind Vault II', power: 0, moveBoost: 4, energyGain: 1, desc: '+4 Move & +1 Energy this turn.' },
+        { name: 'Tailwind Vault III', power: 0, moveBoost: 5, energyGain: 2, desc: '+5 Move & +2 Energy this turn.' },
+      ],
+    },
+  };
+
+  const ENEMY_TRAITS = {
+    rootfiend: { name: 'Bramble Thorns', cls: 'trait-thorns', thorns: 5, desc: 'Returns 5 DMG to melee attackers — counter with Ranged/Magic!' },
+    darkmage: { name: 'Rune Ward', cls: 'trait-ward', magicMult: 0.5, magicReflect: 6, desc: 'Takes 50% Magic DMG & reflects 6 Magic DMG — break with Physical!' },
+    ashwraith: { name: 'Cinder Veil', cls: 'trait-veil', physMult: 0.5, desc: 'Takes 50% Physical DMG — counter with Magic/Elemental!' },
+    skeleton: { name: 'Grave Parry', cls: 'trait-parry', parryCounter: 4, desc: 'Counters adjacent melee hits for 4 DMG — counter with Ranged/Magic!' },
+    crossbow: { name: 'Ridge Sniper', cls: 'trait-thorns', highGroundBonus: 0.2, desc: '+20% DMG from high ground — rush or knock off ledges!' },
+    brigand: { name: 'Raider Buckler', cls: 'trait-ward', startShield: 10, desc: 'Starts with +10 Shield — Armor Break or Magic melts them!' },
   };
 
   const JOBS = {
@@ -1145,7 +1194,7 @@
       maxHp: cfg.maxHp || cfg.hp,
       mp: cfg.mp,
       maxMp: cfg.mp,
-      block: 0,
+      block: cfg.team === 'enemy' && ENEMY_TRAITS[cfg.job]?.startShield ? ENEMY_TRAITS[cfg.job].startShield : 0,
       parry: 0,
       arcaneCharge: 0,
       tilesMovedTurn: 0,
@@ -1890,6 +1939,7 @@
     CARDS,
     JOBS,
     ENEMY_PASSIVES,
+    ENEMY_TRAITS,
     EQUIPMENT,
     ITEM_CATALOG,
     STAGES,

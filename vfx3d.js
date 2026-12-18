@@ -32,6 +32,7 @@
       this.chromaSplit = null;
       this.groundSigils = [];
       this.debris = [];
+      this.crystalBeams = [];
       this._glCanvas = null;
       this._gl = null;
       this._glProg = null;
@@ -57,6 +58,7 @@
       this.chromaSplit = null;
       this.groundSigils = [];
       this.debris = [];
+      this.crystalBeams = [];
       this.stageDimAlpha = 0;
       this.stageDimTarget = 0;
       this.dimAlpha = 0;
@@ -313,6 +315,10 @@
 
     setAuras(auras) {
       this.auras = Array.isArray(auras) ? auras : [];
+    }
+
+    setCrystalBeams(beams) {
+      this.crystalBeams = Array.isArray(beams) ? beams : [];
     }
 
     _initWeatherParticles(kind) {
@@ -1822,6 +1828,9 @@
       if (this.auras.length > 0) {
         this.renderLiveAuras(ctx);
       }
+      if (this.crystalBeams.length > 0) {
+        this.renderCrystalBeams(ctx);
+      }
       this.renderGaussianSplats(ctx);
       if (this.debris.length > 0) {
         this.renderBouncingDebris(ctx);
@@ -2422,6 +2431,97 @@
           ctx.lineTo(gx + gs * 0.6, gy);
           ctx.lineTo(gx, gy + gs);
           ctx.lineTo(gx - gs * 0.6, gy);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
+    }
+
+    renderCrystalBeams(ctx) {
+      const beams = this.crystalBeams;
+      if (!beams || beams.length === 0) return;
+      const t = this._atmoTick * 0.08;
+
+      const RARITY_CFG = {
+        common:    { color: '#e2f5ff', core: '#ffffff', height: 38,  width: 5.0,  motes: 2, doubleHalo: false },
+        uncommon:  { color: '#4ade80', core: '#dcfce7', height: 54,  width: 6.5,  motes: 3, doubleHalo: false },
+        rare:      { color: '#38bdf8', core: '#e0f2fe', height: 74,  width: 8.0,  motes: 4, doubleHalo: false },
+        epic:      { color: '#c084fc', core: '#f3e8ff', height: 96,  width: 9.5,  motes: 5, doubleHalo: false },
+        legendary: { color: '#fbbf24', core: '#fef3c7', height: 122, width: 11.5, motes: 6, doubleHalo: true },
+      };
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      for (let i = 0; i < beams.length; i++) {
+        const b = beams[i];
+        if (!b || !Number.isFinite(b.sx) || !Number.isFinite(b.sy)) continue;
+        const ox = b.sx;
+        const oy = b.sy;
+        const cfg = RARITY_CFG[b.rarity] || RARITY_CFG.common;
+        const pulse = 0.82 + 0.18 * Math.sin(t * 1.45 + i * 1.7);
+        const fastPulse = 0.5 + 0.5 * Math.sin(t * 2.4 + i * 2.3);
+        const h = cfg.height * (0.94 + 0.08 * pulse);
+        const w = cfg.width * (0.92 + 0.1 * pulse);
+        const [r, g, bl] = this._parseColorRGB(cfg.color);
+
+        // 1. Pulsing isometric ground ring (plus outer double halo for legendary)
+        const ringR = Math.max(4, (11 + cfg.width * 0.55) * (0.92 + 0.1 * fastPulse));
+        ctx.globalAlpha = 0.48 + 0.28 * pulse;
+        ctx.strokeStyle = cfg.color;
+        ctx.lineWidth = cfg.doubleHalo ? 1.65 : 1.25;
+        ctx.beginPath();
+        ctx.ellipse(ox, oy, ringR, ringR * 0.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (cfg.doubleHalo) {
+          const outerR = ringR * (1.32 + 0.08 * (1 - fastPulse));
+          ctx.globalAlpha = 0.36 + 0.24 * fastPulse;
+          ctx.strokeStyle = cfg.core;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          ctx.ellipse(ox, oy - 2, outerR, outerR * 0.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // 2. Vertical rarity loot beam (outer colored shaft + bright inner core)
+        const gradOut = ctx.createLinearGradient(ox, oy, ox, oy - h);
+        gradOut.addColorStop(0, `rgba(${r},${g},${bl},0.52)`);
+        gradOut.addColorStop(0.45, `rgba(${r},${g},${bl},0.22)`);
+        gradOut.addColorStop(1, `rgba(${r},${g},${bl},0)`);
+        ctx.globalAlpha = pulse;
+        ctx.fillStyle = gradOut;
+        ctx.fillRect(ox - w, oy - h, w * 2, h);
+
+        const coreW = Math.max(1.2, w * 0.36);
+        const gradCore = ctx.createLinearGradient(ox, oy, ox, oy - h * 0.85);
+        gradCore.addColorStop(0, cfg.core);
+        gradCore.addColorStop(0.55, cfg.color);
+        gradCore.addColorStop(1, `rgba(${r},${g},${bl},0)`);
+        ctx.globalAlpha = 0.72 * pulse;
+        ctx.fillStyle = gradCore;
+        ctx.fillRect(ox - coreW, oy - h * 0.85, coreW * 2, h * 0.85);
+
+        // 3. Rising crystalline motes spiraling up the beam
+        for (let m = 0; m < cfg.motes; m++) {
+          const frac = (t * 0.28 + i * 0.27 + m / cfg.motes) % 1;
+          const ang = frac * Math.PI * 3.0 + m * ((Math.PI * 2) / cfg.motes);
+          const mRad = (w * 0.85) * (1 - frac * 0.45);
+          const z = 4 + frac * (h * 0.88);
+          const pt = this.proj3D(ox, oy, Math.cos(ang) * mRad, Math.sin(ang) * mRad, z);
+          const mAlpha = Math.sin(frac * Math.PI) * 0.88;
+          if (mAlpha <= 0.02) continue;
+
+          const sz = Math.max(0.8, (1.5 + (cfg.doubleHalo ? 0.5 : 0)) * (1 - frac * 0.35));
+          ctx.globalAlpha = mAlpha;
+          ctx.fillStyle = m % 2 === 0 ? cfg.core : cfg.color;
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y - sz * 1.3);
+          ctx.lineTo(pt.x + sz * 0.75, pt.y);
+          ctx.lineTo(pt.x, pt.y + sz * 1.3);
+          ctx.lineTo(pt.x - sz * 0.75, pt.y);
           ctx.closePath();
           ctx.fill();
         }

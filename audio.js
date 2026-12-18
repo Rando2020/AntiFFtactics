@@ -1352,6 +1352,144 @@
       });
     }
 
+    // ─── Rimeglass Crystal Chimes & Claim Swells ───
+
+    playCrystalChime(rarity = 'common') {
+      if (this.muted) return;
+      const r = String(rarity || 'common').toLowerCase();
+      if (r === 'uncommon') {
+        // 2-note rising Nordic chime (A5 -> D6)
+        this._bell(880.0, 0.24, 0.048, 0);
+        this._bell(1174.66, 0.32, 0.054, 0.075);
+      } else if (r === 'rare') {
+        // 3-note luminous Rimeglass arpeggio (D6 -> F#6 -> A6)
+        [1174.66, 1479.98, 1760.0].forEach((f, i) => {
+          this._bell(f, 0.34, 0.052, i * 0.062);
+        });
+        this._noise({
+          dur: 0.14,
+          vol: 0.028,
+          delay: 0.04,
+          filterType: 'highpass',
+          filterFreq: 4200,
+          filterQ: 1.4,
+          attack: 0.01,
+        });
+      } else if (r === 'epic') {
+        // 4-note shimmering violet chord + warm sub-bloom (D5 -> A5 -> C6 -> E6)
+        this._voice({
+          freq: 146.83,
+          slideTo: 146.83 * 1.006,
+          dur: 0.56,
+          type: 'sine',
+          vol: 0.052,
+          attack: 0.08,
+        });
+        [587.33, 880.0, 1046.5, 1318.51].forEach((f, i) => {
+          this._bell(f, 0.44, 0.05, i * 0.055);
+          this._voice({
+            freq: f * 0.5,
+            dur: 0.42,
+            type: 'triangle',
+            vol: 0.022,
+            delay: i * 0.055 + 0.01,
+            attack: 0.03,
+            filterType: 'lowpass',
+            filterFreq: 1800,
+          });
+        });
+        this._noise({
+          dur: 0.18,
+          vol: 0.032,
+          delay: 0.06,
+          filterType: 'highpass',
+          filterFreq: 4600,
+          filterQ: 1.5,
+          attack: 0.015,
+        });
+      } else if (r === 'legendary') {
+        // Grand 5-note golden Nordic harp + alpine brass fanfare shimmer
+        this._voice({
+          freq: 73.42,
+          dur: 0.78,
+          type: 'sine',
+          vol: 0.058,
+          attack: 0.06,
+        });
+        [587.33, 880.0, 1174.66, 1479.98, 1760.0].forEach((f, i) => {
+          const t = i * 0.052;
+          this._bell(f, 0.52, 0.054, t);
+          this._voice({
+            freq: f,
+            dur: 0.44,
+            type: 'triangle',
+            vol: 0.028,
+            delay: t,
+            attack: 0.004,
+            filterType: 'lowpass',
+            filterFreq: 3600,
+            filterEndFreq: 1100,
+          });
+        });
+        // Alpine brass fanfare shimmer
+        this._brass(293.66, 0.56, 0.044, 0.08, 1.1);
+        this._brass(440.0, 0.58, 0.048, 0.14, 1.18);
+        this._brass(587.33, 0.64, 0.052, 0.2, 1.25);
+        this._bell(2349.32, 0.52, 0.032, 0.26);
+        this._noise({
+          dur: 0.22,
+          vol: 0.036,
+          delay: 0.1,
+          filterType: 'highpass',
+          filterFreq: 5000,
+          filterQ: 1.3,
+          attack: 0.02,
+        });
+      } else {
+        // common: crisp single crystalline ice-bell ping
+        this._bell(1318.51, 0.24, 0.048, 0);
+      }
+    }
+
+    playCrystalClaim(rarity = 'common') {
+      if (this.muted) return;
+      const tiers = { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5 };
+      const lvl = tiers[String(rarity || 'common').toLowerCase()] || 1;
+      const dur = 0.28 + lvl * 0.07;
+
+      // Uplifting crystalline absorb swell
+      this._voice({
+        freq: 293.66,
+        slideTo: 587.33 * (1 + (lvl - 1) * 0.08),
+        dur,
+        type: 'sine',
+        vol: 0.042 + lvl * 0.006,
+        attack: dur * 0.35,
+      });
+      this._noise({
+        dur: dur * 0.85,
+        vol: 0.022 + lvl * 0.005,
+        filterType: 'bandpass',
+        filterFreq: 1800,
+        filterEndFreq: 4200 + lvl * 350,
+        filterQ: 1.8,
+        attack: dur * 0.25,
+      });
+
+      const notes = [587.33, 880.0, 1174.66, 1479.98, 1760.0].slice(0, lvl);
+      notes.forEach((f, i) => {
+        this._bell(f, 0.22 + lvl * 0.05, 0.04 + lvl * 0.003, 0.04 + i * 0.042);
+      });
+
+      if (lvl >= 4) {
+        this._brass(440.0, 0.36, 0.038, 0.1, 1.15);
+      }
+      if (lvl >= 5) {
+        this._brass(587.33, 0.44, 0.046, 0.16, 1.25);
+        this._bell(2349.32, 0.42, 0.032, 0.22);
+      }
+    }
+
     stopMusic() {
       this._wantMode = null;
       this.musicEnabled = false;

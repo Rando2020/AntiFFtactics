@@ -5,6 +5,7 @@
     CARDS,
     JOBS,
     ENEMY_PASSIVES,
+    ENEMY_TRAITS,
     EQUIPMENT,
     ITEM_CATALOG,
     STAGES,
@@ -1143,6 +1144,24 @@
       hit -= TERRAIN_INFO[tTile.terrain].evade || 0;
     }
 
+    // Tactical Enemy Counter-Traits (Rune Ward, Cinder Veil, Ridge Sniper)
+    const defTrait = target.team === 'enemy' && ENEMY_TRAITS ? ENEMY_TRAITS[target.job] : null;
+    if (defTrait) {
+      if (defTrait.magicMult && spec.type === 'mag') {
+        baseDmg *= defTrait.magicMult;
+        tags.push('WARD -50%');
+      }
+      if (defTrait.physMult && spec.type !== 'mag') {
+        baseDmg *= defTrait.physMult;
+        tags.push('VEIL -50%');
+      }
+    }
+    const atkTrait = attacker.team === 'enemy' && ENEMY_TRAITS ? ENEMY_TRAITS[attacker.job] : null;
+    if (atkTrait && atkTrait.highGroundBonus && heightDiff > 0) {
+      baseDmg *= 1 + atkTrait.highGroundBonus;
+      tags.push('SNIPER +20%');
+    }
+
     // Class Downfall vulnerabilities on target (stored as multipliers e.g. 1.2 = +20%)
     const df = JOBS[target.job]?.downfall;
     if (df) {
@@ -1863,12 +1882,49 @@
       next.lifespan--;
     }
 
+    const CRYSTAL_CARD_BY_JOB = {
+      darkmage: 'runeMirror',
+      rootfiend: 'brambleGuard',
+      skeleton: 'graveStep',
+      crossbow: 'tailwindVault',
+      ashwraith: 'cinderPhase',
+    };
     for (const u of state.units) {
       if (u.ko && !u.crystallized) {
         u.koTimer -= 0.25;
         if (u.koTimer <= 0) {
           u.crystallized = true;
-          addLog(`${u.name} was claimed by the frost!`, 'system');
+          const isHeroOrBoss = u.team === 'player' || !!u.boss || !!u.isBoss || u.job === 'duskknight';
+          const roll = rand();
+          const rarity = isHeroOrBoss
+            ? 'legendary'
+            : roll < 0.12
+            ? 'epic'
+            : roll < 0.35
+            ? 'rare'
+            : roll < 0.68
+            ? 'uncommon'
+            : 'common';
+          const cardId = CRYSTAL_CARD_BY_JOB[u.job] || 'runeMirror';
+          state.props.push({
+            x: u.x,
+            y: u.y,
+            kind: 'crystal',
+            solid: false,
+            collected: false,
+            crystalRarity: rarity,
+            crystalCardId: cardId,
+            fromUnitName: u.name,
+          });
+          const ct = getTile(u.x, u.y);
+          const cp = tileToScreen(u.x, u.y, ct ? ct.height : 0);
+          if (SFX.playCrystalChime) SFX.playCrystalChime(rarity);
+          if (vfx3d.triggerShockwave) {
+            const rc = { common: '#e2f5ff', uncommon: '#4ade80', rare: '#38bdf8', epic: '#c084fc', legendary: '#fbbf24' }[rarity];
+            vfx3d.triggerShockwave(cp.sx, cp.sy, rc, rarity === 'legendary' ? 1.15 : 0.75, rarity === 'legendary' ? 95 : 58);
+          }
+          spawnPopup(u, `★ ${rarity.toUpperCase()} CRYSTAL!`, rarity === 'legendary' ? '#fbbf24' : rarity === 'epic' ? '#c084fc' : '#38bdf8', -16);
+          addLog(`★ ${u.name} crystallized into a ${rarity.toUpperCase()} Rimeglass Crystal!`, 'system');
         }
       }
     }
@@ -2669,7 +2725,65 @@
   function tryCollectChest(unit) {
     if (unit.team !== 'player') return;
     const prop = getPropAt(unit.x, unit.y);
-    if (!prop || prop.kind !== 'chest' || prop.collected) return;
+    if (!prop || prop.collected) return;
+
+    // 5-Tier Rimeglass Crystal Pickup + 1-Slot Carried Oath Card
+    if (prop.kind === 'crystal' && prop.crystalRarity) {
+      prop.collected = true;
+      const tiers = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
+      let tierIdx = Math.max(0, tiers.indexOf(prop.crystalRarity));
+      if (unit.job === 'cairncaller') {
+        tierIdx = Math.min(tiers.length - 1, tierIdx + 1);
+        spawnSpiritFamiliar(unit, 'summonFox', unit.x, unit.y, Math.min(3, tierIdx + 1));
+      }
+      const rarity = tiers[tierIdx];
+      if (SFX.playCrystalClaim) SFX.playCrystalClaim(rarity);
+      else SFX.victory();
+
+      if (rarity === 'common') {
+        unit.hp = Math.min(unit.maxHp, unit.hp + Math.round(unit.maxHp * 0.2));
+        unit.buffs.slow = 0;
+        unit.buffs.atkDown = 0;
+        unit.buffs.defDown = 0;
+      } else if (rarity === 'uncommon') {
+        unit.hp = Math.min(unit.maxHp, unit.hp + Math.round(unit.maxHp * 0.35));
+        unit.energy += 1;
+      } else if (rarity === 'rare') {
+        unit.hp = Math.min(unit.maxHp, unit.hp + Math.round(unit.maxHp * 0.5));
+        unit.energy += 2;
+        unit.buffs.defUp = Math.max(unit.buffs.defUp || 0, 2);
+      } else if (rarity === 'epic') {
+        unit.hp = unit.maxHp;
+        unit.energy += 2;
+        addUnitBlock(unit, 15);
+      } else {
+        unit.hp = unit.maxHp;
+        unit.energy = Math.max(unit.energy, unit.maxEnergy);
+        unit.guaranteedCrit = true;
+      }
+
+      if (prop.crystalCardId && CARDS[prop.crystalCardId]) {
+        unit.carriedOathCard = prop.crystalCardId;
+        unit.hand = unit.hand.filter((c) => !c.isCarriedOath);
+        unit.drawPile = unit.drawPile.filter((c) => !c.isCarriedOath);
+        unit.discardPile = unit.discardPile.filter((c) => !c.isCarriedOath);
+        const oathInst = {
+          uid: `oath_${prop.crystalCardId}_${Date.now().toString(36)}`,
+          cardId: prop.crystalCardId,
+          rank: 1,
+          upgraded: tierIdx >= 3,
+          isCarriedOath: true,
+        };
+        if (unit.hand.length < 6) unit.hand.push(oathInst);
+        else unit.drawPile.push(oathInst);
+      }
+
+      spawnPopup(unit, `★ ${rarity.toUpperCase()} CRYSTAL CLAIMED!`, rarity === 'legendary' ? '#fbbf24' : '#38bdf8', -16);
+      addLog(`★ ${unit.name} absorbed a ${rarity.toUpperCase()} Rimeglass Crystal (${CARDS[prop.crystalCardId]?.ranks[0]?.name || 'Oath'})!`, 'player');
+      return;
+    }
+
+    if (prop.kind !== 'chest') return;
     prop.collected = true;
     SFX.victory();
     const parts = [];
@@ -3511,6 +3625,13 @@
         tgt.ko = false;
         tgt.koTimer = 0;
         const revAmt = spec.reviveHp || spec.healAmount;
+        if (tgt.team === 'player') {
+          tgt.frostbiteScars = (tgt.frostbiteScars || 0) + 1;
+          tgt.maxHp = Math.max(20, Math.round(tgt.maxHp * 0.85));
+          tgt.critBonus = (tgt.critBonus || 0) + 0.15;
+          spawnPopup(tgt, 'SCARRED RESOLVE +15% CRIT!', '#8bf7ff', -20);
+          addLog(`❄ ${tgt.name} bears a Frostbite Scar (-15% Max HP, +15% Crit)!`, 'system');
+        }
         tgt.hp = Math.min(tgt.maxHp, revAmt);
         if (spec.block) tgt.block += spec.block;
         anyHit = true;
@@ -3812,6 +3933,28 @@
           applyKnockback(unit, tgt);
         } else if (spec.pull && tgt.hp > 0 && tgt !== unit) {
           applyPull(unit, tgt);
+        }
+
+        // Enemy Tactical Counter-Traits (Bramble Thorns, Grave Parry, Rune Ward Reflect)
+        const hitTrait = tgt.team === 'enemy' && ENEMY_TRAITS ? ENEMY_TRAITS[tgt.job] : null;
+        if (hitTrait && unit && !unit.ko && unit !== tgt) {
+          const isAdjMelee = spec.type === 'phys' && manhattan(unit.x, unit.y, tgt.x, tgt.y) <= 1;
+          if (isAdjMelee && hitTrait.thorns) {
+            unit.hp = Math.max(0, unit.hp - hitTrait.thorns);
+            spawnPopup(unit, `THORNS -${hitTrait.thorns}!`, '#ff9a3c', -12);
+            addLog(`🌿 ${tgt.name}'s Bramble Thorns pricked ${unit.name} for ${hitTrait.thorns} DMG!`, 'enemy');
+            finalizeSecondaryDamage(unit, 'Bramble Thorns');
+          } else if (isAdjMelee && hitTrait.parryCounter) {
+            unit.hp = Math.max(0, unit.hp - hitTrait.parryCounter);
+            spawnPopup(unit, `PARRY -${hitTrait.parryCounter}!`, '#ffe45e', -12);
+            addLog(`⚔ ${tgt.name}'s Grave Parry countered ${unit.name} for ${hitTrait.parryCounter} DMG!`, 'enemy');
+            finalizeSecondaryDamage(unit, 'Grave Parry');
+          } else if (spec.type === 'mag' && hitTrait.magicReflect) {
+            unit.hp = Math.max(0, unit.hp - hitTrait.magicReflect);
+            spawnPopup(unit, `REFLECT -${hitTrait.magicReflect}!`, '#c084fc', -12);
+            addLog(`✦ ${tgt.name}'s Rune Ward reflected ${hitTrait.magicReflect} Magic DMG to ${unit.name}!`, 'enemy');
+            finalizeSecondaryDamage(unit, 'Rune Ward');
+          }
         }
 
         // Boss Phase II Awakening at <= 50% HP
@@ -4151,10 +4294,18 @@
     dom.tgtBlkFill.style.width = `${Math.min(100, (hoveredUnit.block / 35) * 100)}%`;
     dom.tgtBlkText.textContent = `${hoveredUnit.block}`;
 
-    if (hoveredUnit.team === 'enemy' && hoveredUnit.passive && ENEMY_PASSIVES[hoveredUnit.passive]) {
-      const p = ENEMY_PASSIVES[hoveredUnit.passive];
+    const traitInfo = hoveredUnit.team === 'enemy' && ENEMY_TRAITS ? ENEMY_TRAITS[hoveredUnit.job] : null;
+    if (hoveredUnit.team === 'enemy' && (traitInfo || (hoveredUnit.passive && ENEMY_PASSIVES[hoveredUnit.passive]))) {
+      const parts = [];
+      if (traitInfo) {
+        parts.push(`<span class="trait-pill ${traitInfo.cls}">${escapeHtml(traitInfo.name)}</span> ${escapeHtml(traitInfo.desc)}`);
+      }
+      if (hoveredUnit.passive && ENEMY_PASSIVES[hoveredUnit.passive]) {
+        const p = ENEMY_PASSIVES[hoveredUnit.passive];
+        parts.push(`PASSIVE: <b>${escapeHtml(p.name)}</b> — ${escapeHtml(p.desc)}`);
+      }
       dom.passiveReadout.classList.remove('hidden');
-      dom.passiveReadout.innerHTML = `PASSIVE: <b>${escapeHtml(p.name)}</b> — ${escapeHtml(p.desc)}`;
+      dom.passiveReadout.innerHTML = parts.join('<br/>');
     } else {
       dom.passiveReadout.classList.add('hidden');
     }
@@ -5145,6 +5296,16 @@
         lights.push({ x: pt.sx, y: pt.sy - 10, kind: isWarm ? 'torch' : 'crystal', radius: isWarm ? 40 : 36 });
       }
       vfx3d.setLights(lights);
+    }
+    if (vfx3d.setCrystalBeams) {
+      const beams = [];
+      for (const prop of state.props) {
+        if (prop.collected || prop.kind !== 'crystal' || !prop.crystalRarity) continue;
+        const ptile = getTile(prop.x, prop.y);
+        const pt = tileToScreen(prop.x, prop.y, ptile ? ptile.height : 0);
+        beams.push({ sx: pt.sx, sy: pt.sy, rarity: prop.crystalRarity });
+      }
+      vfx3d.setCrystalBeams(beams);
     }
     if (vfx3d.setAuras) {
       const auras = [];
