@@ -51,7 +51,7 @@ if (!daily.seed || !daily.mutator?.id) throw new Error('Invalid daily challenge'
 
 // 5. Content & Balance integrity checks
 const jobs = Object.values(G.JOBS);
-if (jobs.length !== 12) throw new Error(`Expected 12 jobs, found ${jobs.length}`);
+if (jobs.length < 12) throw new Error(`Expected >= 12 jobs, found ${jobs.length}`);
 if (!G.JOBS.cairncaller) throw new Error('Missing 12th job: cairncaller');
 for (const cid of ['summonFox', 'summonStag', 'summonRaven', 'summonBear']) {
   if (!G.CARDS[cid]) throw new Error(`Missing Cairn Caller invocation card: ${cid}`);

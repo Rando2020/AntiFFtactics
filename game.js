@@ -3,6 +3,8 @@
   const {
     TERRAIN_INFO,
     CARDS,
+    FUSION_RECIPES,
+    getFusionResult,
     JOBS,
     ENEMY_PASSIVES,
     ENEMY_TRAITS,
@@ -560,6 +562,7 @@
   }
 
   function getJobCrestPath(jobId) {
+    if (jobId === 'rimebinder') return './assets/icons/job_blackmage.png';
     const valid = new Set([
       'knight', 'archer', 'blackmage', 'whitemage', 'ninja', 'samurai',
       'monk', 'squire', 'chemist', 'timemage', 'dragoon', 'cairncaller',
@@ -1248,6 +1251,10 @@
     if (spec.bonusUndead && target.undead) {
       baseDmg *= spec.bonusUndead;
       tags.push('HOLY x1.5');
+    }
+    if (spec.bonusVsSlow && ((target.buffs && target.buffs.slow > 0) || state.hazards.get(tileKey(target.x, target.y))?.kind === 'frost')) {
+      baseDmg *= spec.bonusVsSlow;
+      tags.push(`SHATTER ×${spec.bonusVsSlow}`);
     }
     if (spec.status === 'slow') tags.push('SLOW');
     if (spec.status === 'defDown') tags.push('DEF-');
@@ -2918,7 +2925,7 @@
         const burnCls = state.burnMode ? 'burn-ready' : '';
         const mergeCls = card.rank < 3 && (mergeCounts[inst.cardId] || 0) >= 2 ? 'can-merge' : '';
         return `
-          <div class="spire-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
+          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" data-idx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
             <div>
               <div class="card-top">
                 <span class="card-name"><span class="card-glyph">${getCardGlyph(card)}</span>${escapeHtml(card.displayName)}</span>
@@ -2954,8 +2961,111 @@
       });
     });
 
+    let dragSuppressClick = false;
+    const getOrCreateFusionPill = () => {
+      let pill = document.getElementById('fusion-preview-pill');
+      if (!pill && typeof document !== 'undefined' && document.body) {
+        pill = document.createElement('div');
+        pill.id = 'fusion-preview-pill';
+        pill.className = 'hidden';
+        document.body.appendChild(pill);
+      }
+      return pill;
+    };
+
     dom.handCards.querySelectorAll('.spire-card').forEach((cardEl) => {
+      cardEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        if (e.target.closest('.shift-btn')) return;
+        if (state.mode !== 'hand' || state.cardAnimLock || state.burnMode) return;
+        const startIdx = Number(cardEl.dataset.hidx);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let isDragging = false;
+        let hoverTargetIdx = -1;
+        const pill = getOrCreateFusionPill();
+
+        const onMove = (mv) => {
+          const dist = Math.hypot(mv.clientX - startX, mv.clientY - startY);
+          if (!isDragging && dist > 10) {
+            isDragging = true;
+            dragSuppressClick = true;
+            cardEl.classList.add('is-dragging');
+            dom.handCards.querySelectorAll('.spire-card').forEach((other) => {
+              const oi = Number(other.dataset.hidx);
+              if (oi !== startIdx && getFusionResult && getFusionResult(u.hand[startIdx], u.hand[oi])) {
+                other.classList.add('fuse-partner-valid');
+              }
+            });
+          }
+          if (!isDragging) return;
+          dom.handCards.querySelectorAll('.fuse-partner-hover').forEach((el) => el.classList.remove('fuse-partner-hover'));
+          hoverTargetIdx = -1;
+          const els = document.elementsFromPoint ? document.elementsFromPoint(mv.clientX, mv.clientY) : [];
+          const targetEl = els.find((el) => el.classList && el.classList.contains('hand-card') && Number(el.dataset.idx) !== startIdx);
+          if (targetEl) {
+            const ti = Number(targetEl.dataset.idx);
+            const res = getFusionResult ? getFusionResult(u.hand[startIdx], u.hand[ti]) : null;
+            if (res) {
+              hoverTargetIdx = ti;
+              targetEl.classList.add('fuse-partner-hover');
+              if (pill) {
+                pill.innerHTML = `<strong>✦ FUSE → ${escapeHtml(res.label.toUpperCase())}</strong><span>${escapeHtml(res.desc)}</span>`;
+                pill.classList.remove('hidden');
+              }
+              return;
+            }
+          }
+          if (pill) pill.classList.add('hidden');
+        };
+
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          cardEl.classList.remove('is-dragging');
+          dom.handCards.querySelectorAll('.fuse-partner-valid, .fuse-partner-hover').forEach((el) => {
+            el.classList.remove('fuse-partner-valid', 'fuse-partner-hover');
+          });
+          if (pill) pill.classList.add('hidden');
+          if (isDragging && hoverTargetIdx >= 0) {
+            const res = getFusionResult ? getFusionResult(u.hand[startIdx], u.hand[hoverTargetIdx]) : null;
+            if (res) {
+              const a = u.hand[startIdx];
+              const b = u.hand[hoverTargetIdx];
+              const insertAt = Math.min(startIdx, hoverTargetIdx);
+              const hi = Math.max(startIdx, hoverTargetIdx);
+              u.hand.splice(hi, 1);
+              u.hand.splice(insertAt, 1);
+              const fusedCard = {
+                uid: `fuse_${res.resultCardId}_${Date.now().toString(36)}`,
+                cardId: res.resultCardId,
+                rank: res.nextRank || 2,
+                upgraded: !!(a.upgraded || b.upgraded),
+                isEvolvedFusion: res.type === 'evolution',
+                _justMerged: true,
+              };
+              u.hand.splice(insertAt, 0, fusedCard);
+              SFX.merge(fusedCard.rank);
+              if (res.type === 'evolution' && SFX.playCrystalChime) SFX.playCrystalChime('rare');
+              spawnPopup(u, `✦ EVOLVED: ${res.label.toUpperCase()}!`, '#8bf7ff', -16);
+              addLog(`✦ ${u.name} fused ${res.label}!`, 'player');
+              updateActiveCard();
+              renderHandDock();
+            }
+          }
+          setTimeout(() => {
+            dragSuppressClick = false;
+          }, 0);
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+
       cardEl.addEventListener('click', () => {
+        if (dragSuppressClick) return;
         if (cardEl.dataset.disabled === '1') {
           SFX.cancel();
           return;
@@ -3557,6 +3667,11 @@
     vfx3d.spawnSpell(spec.vfx || 'slash', screenPts, unitScreen, castTier);
     spawnVfx(spec.vfx, tx, ty, spec.aoe || 0);
     applySpellHazards(spec, aoeSet, unit);
+    if (spec.id === 'glacierTomb') {
+      const centerTile = getTile(tx, ty);
+      if (centerTile && centerTile.terrain !== 'W') centerTile.terrain = 'I';
+      state.hazards.set(tileKey(tx, ty), { kind: 'frost', turns: 4 });
+    }
 
     // Beat 2 (Impact): Refracting shockwave, floor-bouncing debris & Tier III chromatic split
     if (isMagicOrSummon || castTier >= 2 || (spec.aoe || 0) >= 1) {
@@ -3721,6 +3836,15 @@
         if (tgt.team !== unit.team) continue;
         addUnitBlock(tgt, spec.block || 12);
         if (spec.buff) tgt.buffs[spec.buff] = 3;
+        if (spec.id === 'frostWard' || spec.id === 'mirrorRime') {
+          if (spec.id === 'mirrorRime') tgt.magicReflectReady = true;
+          state.units.forEach((foe) => {
+            if (foe.team !== tgt.team && !foe.ko && manhattan(foe.x, foe.y, tgt.x, tgt.y) <= 1) {
+              foe.buffs.slow = Math.max(foe.buffs.slow || 0, 2);
+              spawnPopup(foe, 'CHILLED!', '#7ce8ff', -10);
+            }
+          });
+        }
         anyHit = true;
         totalJp += 10;
         totalExp += 12;

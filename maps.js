@@ -783,7 +783,91 @@
         { name: 'Tailwind Vault III', power: 0, moveBoost: 5, energyGain: 2, desc: '+5 Move & +2 Energy this turn.' },
       ],
     },
+    rimeLance: {
+      id: 'rimeLance', category: 'magic', cost: 1, type: 'mag', target: 'enemy', rangeMin: 1, rangeMax: 3, aoe: 0, vfx: 'ice', bonusVsSlow: 1.4,
+      ranks: [
+        { name: 'Rime Lance', power: 1.45, desc: 'Single-target Ice spear (145% MAG). +40% DMG vs Chilled/Slow.' },
+        { name: 'Rime Lance II', power: 1.95, desc: 'Piercing Ice spear (195% MAG). +40% DMG vs Chilled/Slow.' },
+        { name: 'Rime Lance III', power: 2.55, desc: 'Glacial execution lance (255% MAG). +40% DMG vs Chilled/Slow.' },
+      ],
+    },
+    rimeWall: {
+      id: 'rimeWall', category: 'magic', cost: 1, type: 'mag', target: 'enemy', rangeMin: 1, rangeMax: 3, aoe: 0, vfx: 'ice', status: 'slow',
+      ranks: [
+        { name: 'Rime Wall', power: 1.05, block: 8, desc: 'Ice impact (105% MAG) + Chills/Slows target + 8 Block.' },
+        { name: 'Rime Wall II', power: 1.45, block: 12, desc: 'Ice rampart (145% MAG) + Slow + 12 Block.' },
+        { name: 'Rime Wall III', power: 1.95, block: 18, desc: 'Glacier bulwark (195% MAG) + Slow + 18 Block.' },
+      ],
+    },
+    frostWard: {
+      id: 'frostWard', category: 'defend', cost: 1, type: 'block', target: 'ally', rangeMin: 0, rangeMax: 2, aoe: 0, vfx: 'ice',
+      ranks: [
+        { name: 'Frost Ward', power: 0, block: 14, desc: '+14 Shield to self/ally & chills adjacent foes.' },
+        { name: 'Frost Ward II', power: 0, block: 20, desc: '+20 Shield to self/ally & chills adjacent foes.' },
+        { name: 'Frost Ward III', power: 0, block: 28, desc: '+28 Shield to self/ally & chills adjacent foes.' },
+      ],
+    },
+    permafrostLance: {
+      id: 'permafrostLance', isFusionResult: true, category: 'magic', cost: 1, type: 'mag', target: 'enemy', rangeMin: 1, rangeMax: 4, aoe: 0, vfx: 'ice', bonusVsSlow: 2.0,
+      ranks: [
+        { name: 'Permafrost Lance', power: 2.35, desc: 'Evolved shatter lance (Rng 4, 235% MAG). 2× DMG vs Chilled/Slow!' },
+        { name: 'Permafrost Lance ★★', power: 2.65, desc: 'Evolved shatter lance (Rng 4, 265% MAG). 2× DMG vs Chilled/Slow!' },
+        { name: 'Permafrost Lance ★★★', power: 3.1, desc: 'Apex shatter lance (Rng 4, 310% MAG). 2× DMG vs Chilled/Slow!' },
+      ],
+    },
+    glacierTomb: {
+      id: 'glacierTomb', isFusionResult: true, category: 'magic', cost: 2, type: 'mag', target: 'enemy', rangeMin: 1, rangeMax: 3, aoe: 1, vfx: 'ice', status: 'slow',
+      ranks: [
+        { name: 'Glacier Tomb', power: 1.85, desc: 'Cross (+) Ice tomb (185% MAG) + Slow + turns center tile to Glacier Ice!' },
+        { name: 'Glacier Tomb ★★', power: 2.15, desc: 'Cross (+) Ice tomb (215% MAG) + Slow + turns center tile to Glacier Ice!' },
+        { name: 'Glacier Tomb ★★★', power: 2.6, desc: 'Cross (+) Ice tomb (260% MAG) + Slow + turns center tile to Glacier Ice!' },
+      ],
+    },
+    mirrorRime: {
+      id: 'mirrorRime', isFusionResult: true, category: 'defend', cost: 1, type: 'block', target: 'ally', rangeMin: 0, rangeMax: 2, aoe: 0, vfx: 'ice', buff: 'defUp',
+      ranks: [
+        { name: 'Mirror Rime', power: 0, block: 20, desc: '+20 Shield + Reflects next Magic spell + chills nearby foes!' },
+        { name: 'Mirror Rime ★★', power: 0, block: 24, desc: '+24 Shield + Reflects next Magic spell + chills nearby foes!' },
+        { name: 'Mirror Rime ★★★', power: 0, block: 30, desc: '+30 Shield + Reflects next Magic spell + chills nearby foes!' },
+      ],
+    },
   };
+
+  const FUSION_RECIPES = [
+    { pair: ['blizzard', 'rimeLance'], result: 'permafrostLance' },
+    { pair: ['blizzard', 'rimeWall'], result: 'glacierTomb' },
+    { pair: ['blizzard', 'frostWard'], result: 'mirrorRime' },
+  ];
+
+  function getFusionResult(cardA, cardB) {
+    if (!cardA || !cardB) return null;
+    for (const r of FUSION_RECIPES) {
+      if ((cardA.cardId === r.pair[0] && cardB.cardId === r.pair[1]) || (cardA.cardId === r.pair[1] && cardB.cardId === r.pair[0])) {
+        const base = CARDS[r.result];
+        const rData = base?.ranks[1] || base?.ranks[0];
+        return {
+          type: 'evolution',
+          resultCardId: r.result,
+          nextRank: 2,
+          label: `${rData ? rData.name : r.result}`,
+          desc: rData ? rData.desc : '',
+        };
+      }
+    }
+    if (cardA.cardId === cardB.cardId && (cardA.rank || 1) < 3 && (cardB.rank || 1) < 3) {
+      const nextRank = Math.min(3, (cardA.rank || 1) + (cardB.rank || 1));
+      const base = CARDS[cardA.cardId];
+      const rData = base?.ranks[nextRank - 1] || base?.ranks[0];
+      return {
+        type: 'rankUp',
+        resultCardId: cardA.cardId,
+        nextRank,
+        label: `${'★'.repeat(nextRank)} ${rData ? rData.name : cardA.cardId}`,
+        desc: rData ? rData.desc : '',
+      };
+    }
+    return null;
+  }
 
   const ENEMY_TRAITS = {
     rootfiend: { name: 'Bramble Thorns', cls: 'trait-thorns', thorns: 5, desc: 'Returns 5 DMG to melee attackers — counter with Ranged/Magic!' },
@@ -939,6 +1023,18 @@
       unlockReq: { magic: 12, utility: 12 },
       skills: ['summonFox', 'summonStag', 'summonRaven', 'summonBear'],
       starterDeck: ['summonFox', 'summonFox', 'summonFox', 'summonStag', 'summonStag', 'summonRaven', 'summonBear', 'quickstep'],
+    },
+    rimebinder: {
+      id: 'rimebinder', name: 'Rimebinder', parentJob: 'blackmage', skillsetName: 'Glacial Craft', role: 'Cryo Specialist',
+      quadrants: ['magic', 'utility'],
+      hp: 78, mp: 38, atk: 10, mag: 23, def: 9, spd: 11, move: 3, jump: 2,
+      rangeMin: 1, rangeMax: 3, attackType: 'mag',
+      burn: { label: '+1 Charge & +8 Block', charge: 1, block: 8 },
+      downfall: { name: 'Brittle Rime', desc: '+20% Melee DMG taken', meleeVuln: 1.2 },
+      jpPassive: { id: 'leyline', name: 'Storm Charge', cost: 40, desc: 'Every card merge grants +1 Storm Charge (+35% next spell).' },
+      unlockReq: null,
+      skills: ['rimeLance', 'rimeWall', 'frostWard'],
+      starterDeck: ['blizzard', 'blizzard', 'rimeLance', 'rimeLance', 'rimeWall', 'frostWard', 'manaSurge', 'guard'],
     },
   };
 
@@ -1937,6 +2033,8 @@
   window.GameData = {
     TERRAIN_INFO,
     CARDS,
+    FUSION_RECIPES,
+    getFusionResult,
     JOBS,
     ENEMY_PASSIVES,
     ENEMY_TRAITS,
