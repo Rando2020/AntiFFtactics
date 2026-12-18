@@ -2194,6 +2194,63 @@
         ];
       },
     },
+    {
+      id: 'underpeakSolsticeHeart',
+      title: 'Depth -III: Heart of the Still Solstice',
+      subtitle: 'Subterranean magma-glacier sanctum — confront the Solstice Sovereign!',
+      skyTop: '#0d0618',
+      skyBot: '#2e1028',
+      grid: parseGrid(
+        [
+          'M3 M3 I3 C3 C3 C3 C3 I3 M3 M3',
+          'M3 M2 I2 I2 C2 C2 I2 I2 M2 M3',
+          'M2 M2 S2 I2 I2 I2 I2 S2 M2 M2',
+          'M2 S2 S2 S1 I1 I1 S1 S2 S2 M2',
+          'M1 S1 S1 M1 C1 C1 M1 S1 S1 M1',
+          'M1 S1 S1 M1 C1 C1 M1 S1 S1 M1',
+          'M2 S2 S2 S1 I1 I1 S1 S2 S2 M2',
+          'M2 M2 S2 I2 I2 I2 I2 S2 M2 M2',
+          'M3 M2 I2 I2 S2 S2 I2 I2 M2 M3',
+          'M3 M3 M2 S2 S2 S2 S2 M2 M3 M3',
+        ].map((r) => r.split(' '))
+      ),
+      props: [
+        { x: 0, y: 0, kind: 'frozenWaterfall', solid: true },
+        { x: 9, y: 0, kind: 'frozenWaterfall', solid: true },
+        { x: 4, y: 0, kind: 'runePortal', solid: true },
+        { x: 5, y: 0, kind: 'runePortal', solid: true },
+        { x: 2, y: 2, kind: 'runeMonolith', solid: true },
+        { x: 7, y: 2, kind: 'runeMonolith', solid: true },
+        { x: 1, y: 5, kind: 'hearthForge', solid: true },
+        { x: 8, y: 5, kind: 'hearthForge', solid: true },
+        { x: 4, y: 4, kind: 'chest', solid: false, loot: { gear: 'masamune', item: 'hearthDraught', jp: 75, gil: 150 } },
+      ],
+      playerSpawns: [
+        { x: 3, y: 8, ct: 72 },
+        { x: 4, y: 8, ct: 66 },
+        { x: 5, y: 8, ct: 60 },
+        { x: 6, y: 8, ct: 54 },
+      ],
+      buildEnemies() {
+        return [
+          createUnit({
+            id: 'up_boss_sovereign', name: 'Solstice Sovereign', job: 'duskknight', jobTitle: 'Apex Sovereign', team: 'enemy',
+            boss: true, isBoss: true, passive: 'tacticianFury', x: 4, y: 1, facing: 2, hp: 210, mp: 45, atk: 30, mag: 28, def: 15, spd: 12, move: 3, jump: 3, ct: 58,
+            deck: makeEnemyDeck(['bladeSlash', 'blizzard', 'fire', 'armorBreak', 'shieldBash']),
+          }),
+          createUnit({
+            id: 'up_aw_guard', name: 'Solstice Wraith', job: 'ashwraith', jobTitle: 'Ashwraith', team: 'enemy',
+            passive: 'arcaneResonance', x: 2, y: 3, facing: 2, hp: 120, mp: 40, atk: 16, mag: 27, def: 10, spd: 13, move: 4, jump: 3, ct: 52,
+            deck: makeEnemyDeck(['fire', 'fire', 'bolt', 'blizzard']),
+          }),
+          createUnit({
+            id: 'up_rf_guard', name: 'Heartwood Sentinel', job: 'rootfiend', jobTitle: 'Rootfiend', team: 'enemy',
+            passive: 'brigandBrawn', x: 7, y: 3, facing: 2, hp: 145, mp: 18, atk: 27, mag: 14, def: 15, spd: 11, move: 3, jump: 2, ct: 48,
+            deck: makeEnemyDeck(['bladeSlash', 'armorBreak', 'shieldBash', 'guard']),
+          }),
+        ];
+      },
+    },
   ];
 
   function generateProceduralProps(stage, rng = Math.random) {

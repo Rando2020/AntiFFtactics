@@ -173,6 +173,7 @@
     btnBurnMode: document.getElementById('btn-burn-mode'),
     btnBagUse: document.getElementById('btn-bag-use'),
     btnCombosPeek: document.getElementById('btn-combos-peek'),
+    btnUndoMove: document.getElementById('btn-undo-move'),
     combosPopover: document.getElementById('combos-popover'),
     btnEndTurn: document.getElementById('btn-end-turn'),
     handCards: document.getElementById('hand-cards'),
@@ -228,6 +229,7 @@
     btnRotR: document.getElementById('btn-rot-r'),
     btnZoomReset: document.getElementById('btn-zoom-reset'),
     btnSpeed: document.getElementById('btn-speed'),
+    btnSpeedToggle: document.getElementById('btn-speed-toggle'),
     btnIntents: document.getElementById('btn-intents'),
     btnPartyHud: document.getElementById('btn-party-hud'),
     btnTitleParty: document.getElementById('btn-title-party'),
@@ -311,6 +313,14 @@
     cam: { zoom: 1, minZoom: 0.75, maxZoom: 2.25, panX: 0, panY: 0 },
     cineZoom: 1,
     speedMult: 1,
+    fastMode: (() => {
+      try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem('cairnbound_fastMode') === '1';
+      } catch (_) {
+        return false;
+      }
+    })(),
+    undoSnap: null,
     showIntents: true,
     burnMode: false,
     activeUnit: null,
@@ -477,7 +487,8 @@
   }
 
   function sleep(ms) {
-    return new Promise((res) => setTimeout(res, Math.max(16, ms / state.speedMult)));
+    const effMs = state.fastMode ? Math.max(16, Math.round(ms * 0.45)) : Math.max(16, Math.round(ms / state.speedMult));
+    return new Promise((res) => setTimeout(res, effMs));
   }
 
   // ---------- Card Deck, Seeded RNG & Venn Job Helpers ----------
@@ -2025,6 +2036,15 @@
       next.burnRefundUsedTurn = false;
       next.usedBagThisTurn = false;
       next.guaranteedCrit = false;
+      state.undoSnap = {
+        unitId: next.id,
+        x: next.x,
+        y: next.y,
+        facing: next.facing,
+        turnMoveLeft: Math.min(next.move, 2) + (next.turnsTaken === 1 && hasRelic('windwalkerSpurs') ? 1 : 0),
+        valid: false,
+      };
+      if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
       state.comboChain = 0;
       if (dom.comboChainBadge) dom.comboChainBadge.classList.add('hidden');
 
@@ -2773,6 +2793,8 @@
     // 5-Tier Rimeglass Crystal Pickup + 1-Slot Carried Oath Card
     if (prop.kind === 'crystal' && prop.crystalRarity) {
       prop.collected = true;
+      if (state.undoSnap) state.undoSnap.valid = false;
+      if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
       if (state.stats) state.stats.crystals = (state.stats.crystals || 0) + 1;
       const tiers = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
       let tierIdx = Math.max(0, tiers.indexOf(prop.crystalRarity));
@@ -2829,6 +2851,8 @@
 
     if (prop.kind !== 'chest') return;
     prop.collected = true;
+    if (state.undoSnap) state.undoSnap.valid = false;
+    if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
     SFX.victory();
     const parts = [];
     if (prop.loot.gear && !campaign.ownedGear.includes(prop.loot.gear)) {
@@ -2859,6 +2883,32 @@
     dom.actionBanner.classList.add('hidden');
     dom.facingPicker.classList.add('hidden');
     if (dom.combosPopover) dom.combosPopover.classList.add('hidden');
+    if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
+  }
+
+  function invalidateUndoSnap() {
+    if (state.undoSnap) state.undoSnap.valid = false;
+    if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
+  }
+
+  function performUndoMove() {
+    if (state.mode !== 'hand' || state.cardAnimLock) return;
+    const u = state.activeUnit;
+    const snap = state.undoSnap;
+    if (!u || !snap || !snap.valid || snap.unitId !== u.id) return;
+    u.x = snap.x;
+    u.y = snap.y;
+    u.drawX = snap.x;
+    u.drawY = snap.y;
+    u.facing = snap.facing;
+    u.turnMoveLeft = snap.turnMoveLeft;
+    snap.valid = false;
+    if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
+    SFX.cancel();
+    state.hoverTile = { x: u.x, y: u.y };
+    refreshEnemyIntents();
+    updateActiveCard();
+    renderHandDock();
   }
 
   function renderCombosPopover() {
@@ -2962,6 +3012,10 @@
     dom.stepLeft.textContent = u.turnMoveLeft;
     dom.shiftLeft.textContent = u.freeShiftsLeft > 0 ? `${u.freeShiftsLeft} Free` : '1 EN';
     dom.btnStepMove.disabled = u.turnMoveLeft <= 0;
+    if (dom.btnUndoMove) {
+      const canUndo = !!(state.undoSnap && state.undoSnap.valid && state.undoSnap.unitId === u.id);
+      dom.btnUndoMove.classList.toggle('hidden', !canUndo);
+    }
 
     const burnSpec = JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
     dom.btnBurnMode.textContent = state.burnMode ? `Burn: ON (${burnSpec.label})` : 'Burn: OFF';
@@ -3188,6 +3242,7 @@
         state.cardAnimLock = false;
       }
       if (state.mode !== 'hand' || state.activeUnit !== u) return;
+      invalidateUndoSnap();
 
       u.hand.splice(handIdx, 1);
       inst.rank = 1;
@@ -3508,7 +3563,16 @@
         }
       }
       tryCollectChest(unit);
+      const hadHazard = !!state.hazards.get(tileKey(unit.x, unit.y));
       triggerTileHazardOnUnit(unit);
+      if (unit.team === 'player' && !unit.isFamiliar && state.undoSnap && state.undoSnap.unitId === unit.id) {
+        if (hadHazard || unit.ko) {
+          invalidateUndoSnap();
+        } else if (path.length > 1) {
+          state.undoSnap.valid = true;
+          if (dom.btnUndoMove) dom.btnUndoMove.classList.remove('hidden');
+        }
+      }
       state.hoverTile = { x: unit.x, y: unit.y };
       refreshEnemyIntents();
       updateActiveCard();
@@ -3610,6 +3674,7 @@
   }
 
   async function executeAction(unit, pending, tx, ty) {
+    invalidateUndoSnap();
     state.mode = 'animating';
     hideBattleControls();
     state.targetTiles.clear();
@@ -7693,6 +7758,8 @@
       state.showIntents = !state.showIntents;
       dom.btnIntents.textContent = `Intents: ${state.showIntents ? 'ON' : 'OFF'}`;
       SFX.cursor();
+    } else if (e.key === 'z' || e.key === 'Z') {
+      performUndoMove();
     } else if (e.key === 'Escape') {
       handleCancel();
     } else if (e.key === 'Enter' || e.key === ' ') {
@@ -8044,6 +8111,9 @@
       }
     });
   }
+  if (dom.btnUndoMove) {
+    dom.btnUndoMove.addEventListener('click', performUndoMove);
+  }
   dom.btnEndTurn.addEventListener('click', openFacingPicker);
   dom.btnSubBack.addEventListener('click', () => {
     SFX.cancel();
@@ -8067,9 +8137,30 @@
       SFX.cursor();
     });
   }
+  const syncSpeedToggleUI = () => {
+    if (dom.btnSpeedToggle) {
+      dom.btnSpeedToggle.textContent = state.fastMode ? '⚡ 2×' : '⚡ 1×';
+      dom.btnSpeedToggle.classList.toggle('active-fast', !!state.fastMode);
+    }
+    if (dom.btnSpeed) {
+      dom.btnSpeed.textContent = state.fastMode ? '2x' : `${state.speedMult}x`;
+    }
+  };
+  if (dom.btnSpeedToggle) {
+    dom.btnSpeedToggle.addEventListener('click', () => {
+      state.fastMode = !state.fastMode;
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.setItem('cairnbound_fastMode', state.fastMode ? '1' : '0');
+      } catch (_) {}
+      syncSpeedToggleUI();
+      SFX.cursor();
+    });
+  }
+  syncSpeedToggleUI();
   dom.btnSpeed.addEventListener('click', () => {
     state.speedMult = state.speedMult === 1 ? 2 : 1;
-    dom.btnSpeed.textContent = `${state.speedMult}x`;
+    state.fastMode = state.speedMult === 2;
+    syncSpeedToggleUI();
     SFX.cursor();
   });
   dom.btnIntents.addEventListener('click', () => {
