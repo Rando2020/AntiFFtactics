@@ -563,12 +563,18 @@
   }
 
   function getJobCrestPath(jobId) {
-    if (jobId === 'rimebinder') return './assets/icons/job_blackmage.png';
+    const branchMap = {
+      rimebinder: 'blackmage', tempestskald: 'timemage', pyresmith: 'blackmage',
+      deadeye: 'archer', galewarden: 'ninja', beastwarden: 'archer',
+      shieldbearer: 'knight', rimebreaker: 'monk', oathwarden: 'samurai',
+      sunwarden: 'whitemage', meadskald: 'chemist', spiritcaller: 'cairncaller',
+    };
+    const resolved = branchMap[jobId] || jobId;
     const valid = new Set([
       'knight', 'archer', 'blackmage', 'whitemage', 'ninja', 'samurai',
       'monk', 'squire', 'chemist', 'timemage', 'dragoon', 'cairncaller',
     ]);
-    return `./assets/icons/job_${valid.has(jobId) ? jobId : 'squire'}.png`;
+    return `./assets/icons/job_${valid.has(resolved) ? resolved : 'squire'}.png`;
   }
 
   function getItemIconPath(id) {
@@ -3561,9 +3567,9 @@
         addLog(`✦ ${unit.name}'s Cairn Pact granted +8 Block & +10 CT!`, 'player');
       }
 
-      // Live Spirit Familiar Summoning when a player casts an Invocation card
-      if (unit.team === 'player' && FAMILIAR_SPECS[spec.id]) {
-        spawnSpiritFamiliar(unit, spec.id, tx, ty, spec.rank || 1);
+      // Live Spirit Familiar Summoning when a player casts an Invocation card or summonSpirit skill
+      if (unit.team === 'player' && (FAMILIAR_SPECS[spec.id] || (spec.summonSpirit && FAMILIAR_SPECS[spec.summonSpirit]))) {
+        spawnSpiritFamiliar(unit, FAMILIAR_SPECS[spec.id] ? spec.id : spec.summonSpirit, tx, ty, spec.rank || 1);
       }
     } else if (pending.kind === 'item') {
       unit.usedBagThisTurn = true;
@@ -3736,6 +3742,14 @@
     if (spec.draw) {
       drawCards(unit, spec.draw);
       addLog(`${unit.name} plays ${spec.name} and draws ${spec.draw}.`, unit.team);
+    }
+    if (spec.grantCrit) {
+      unit.guaranteedCrit = true;
+      spawnPopup(unit, 'CRIT ARMED!', '#ffe45e', -12);
+    }
+    if (spec.grantParry) {
+      unit.parry = Math.min(2, (unit.parry || 0) + spec.grantParry);
+      spawnPopup(unit, '+1 PARRY', '#a8f0ff', -12);
     }
 
     let anyHit = false;
@@ -3936,7 +3950,7 @@
               : 0.14
             : 0.08) + (unit.critBonus || 0);
         const whetstoneActive = !!unit.guaranteedCrit;
-        const isCrit = whetstoneActive || Math.random() < critChance;
+        const isCrit = whetstoneActive || !!spec.guaranteedCritCast || Math.random() < critChance;
         if (whetstoneActive) unit.guaranteedCrit = false;
         if (isCrit) {
           state.cineZoom = Math.max(state.cineZoom || 1, 1.05);
@@ -6904,12 +6918,13 @@
       { key: 'magic', label: '✦ LORE', cls: 'q-magic' },
       { key: 'utility', label: '⏳ WIND', cls: 'q-utility' },
     ];
-    const hybridJobs = allJobsList.filter((j) => (j.quadrants || []).length >= 2);
+    const hybridJobs = allJobsList.filter((j) => !j.parentJob && (j.quadrants || []).length >= 2);
+    const branchJobs = allJobsList.filter((j) => !!j.parentJob);
     const vennBoardHtml = `
       <div class="venn-board">
         ${pureQuads
           .map((q) => {
-            const list = allJobsList.filter((j) => (j.quadrants || []).length === 1 && j.quadrants[0] === q.key);
+            const list = allJobsList.filter((j) => !j.parentJob && (j.quadrants || []).length === 1 && j.quadrants[0] === q.key);
             const cardsHtml = list.length
               ? list.map(renderJobCard).join('')
               : `<div class="party-note" style="font-size:10px;margin:4px 0;">All Wind jobs are cross-discipline Hybrids below (${qCounts[q.key] || 0} Wind cards played).</div>`;
@@ -6923,6 +6938,10 @@
         <div class="venn-hybrid-band">
           <div class="venn-quad-head"><span>◈ HYBRID OVERLAPS (DUAL-QUADRANT MASTERY)</span><small>${hybridJobs.filter((j) => isJobUnlocked(j.id)).length}/${hybridJobs.length}</small></div>
           <div class="job-grid">${hybridJobs.map(renderJobCard).join('')}</div>
+        </div>
+        <div class="venn-hybrid-band">
+          <div class="venn-quad-head"><span>✦ SPECIALIZATION BRANCHES (12 ADVANCED JOBS — DRAG-TO-FUSE)</span><small>${branchJobs.length}/12</small></div>
+          <div class="job-grid">${branchJobs.map(renderJobCard).join('')}</div>
         </div>
       </div>`;
 

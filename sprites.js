@@ -3833,6 +3833,19 @@
     duskknight: './assets/sprites/duskknight.png',
     rootfiend: './assets/sprites/rootfiend.png',
     ashwraith: './assets/sprites/ashwraith.png',
+    // 12 Advanced Specialization Branches
+    rimebinder: './assets/sprites/blackmage.png',
+    tempestskald: './assets/sprites/timemage.png',
+    pyresmith: './assets/sprites/blackmage.png',
+    deadeye: './assets/sprites/archer.png',
+    galewarden: './assets/sprites/ninja.png',
+    beastwarden: './assets/sprites/archer.png',
+    shieldbearer: './assets/sprites/knight.png',
+    rimebreaker: './assets/sprites/monk.png',
+    oathwarden: './assets/sprites/samurai.png',
+    sunwarden: './assets/sprites/whitemage.png',
+    meadskald: './assets/sprites/chemist.png',
+    spiritcaller: './assets/sprites/cairncaller.png',
   };
   const CUSTOM_PROP_PATHS = {
     tree: './assets/props/tree.png',

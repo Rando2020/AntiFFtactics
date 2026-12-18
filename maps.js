@@ -837,7 +837,157 @@
     { pair: ['blizzard', 'rimeLance'], result: 'permafrostLance' },
     { pair: ['blizzard', 'rimeWall'], result: 'glacierTomb' },
     { pair: ['blizzard', 'frostWard'], result: 'mirrorRime' },
+    // Tempest Skald
+    { pair: ['bolt', 'arcJolt'], result: 'chainTempest' },
+    { pair: ['bolt', 'galeStep'], result: 'thunderBlink' },
+    { pair: ['bolt', 'stormVein'], result: 'skybreakerArc' },
+    // Pyresmith
+    { pair: ['fire', 'cinderSurge'], result: 'hearthnova' },
+    { pair: ['fire', 'hearthBellows'], result: 'forgeEruption' },
+    { pair: ['fire', 'slagBrand'], result: 'moltenShatter' },
+    // Deadeye
+    { pair: ['legAim', 'ridgeSight'], result: 'crownSplitter' },
+    { pair: ['legAim', 'heartseeker'], result: 'executionBolt' },
+    { pair: ['legAim', 'hawkeyeStance'], result: 'falconLock' },
+    // Gale Warden
+    { pair: ['rainOfArrows', 'gustArrow'], result: 'tempestBarrage' },
+    { pair: ['rainOfArrows', 'skydrift'], result: 'windrunnerSalvo' },
+    { pair: ['rainOfArrows', 'hailVolley'], result: 'squallStorm' },
+    // Beastwarden
+    { pair: ['hunterMark', 'snareTrap'], result: 'jawbreakerSnare' },
+    { pair: ['hunterMark', 'packHowl'], result: 'alphaCall' },
+    { pair: ['hunterMark', 'fangLunge'], result: 'bloodhuntStrike' },
+    // Shieldbearer
+    { pair: ['shieldBash', 'ironBulwark'], result: 'glacierBastion' },
+    { pair: ['shieldBash', 'aegisSlam'], result: 'avalancheRam' },
+    { pair: ['shieldBash', 'holdTheLine'], result: 'shieldwallVow' },
+    // Rimebreaker
+    { pair: ['armorBreak', 'sunderCleave'], result: 'shatterOath' },
+    { pair: ['armorBreak', 'frostMaul'], result: 'glacialCrush' },
+    { pair: ['armorBreak', 'cragBreaker'], result: 'mountainSplit' },
+    // Oathwarden
+    { pair: ['bladeSlash', 'parryStance'], result: 'ironCounter' },
+    { pair: ['bladeSlash', 'steelRiposte'], result: 'solsticeEdge' },
+    { pair: ['bladeSlash', 'oathDraw'], result: 'bladeTempest' },
+    // Sunwarden
+    { pair: ['holyLight', 'sunlance'], result: 'solisJudgment' },
+    { pair: ['holyLight', 'dawnWard'], result: 'aegisOfDawn' },
+    { pair: ['holyLight', 'radiantFlare'], result: 'solsticeBeacon' },
+    // Meadskald
+    { pair: ['protect', 'hearthBrew'], result: 'goldenElixir' },
+    { pair: ['protect', 'skaldSong'], result: 'warhornChorus' },
+    { pair: ['protect', 'ironMead'], result: 'jarlsFeast' },
+    // Spiritcaller
+    { pair: ['cure', 'spiritMend'], result: 'ancestralGrace' },
+    { pair: ['cure', 'cairnCall'], result: 'mountainAvatar' },
+    { pair: ['cure', 'soulTether'], result: 'hearthRebirth' },
+    // 4 Cross-Job Hybrid Fusions
+    { pair: ['shieldBash', 'blizzard'], result: 'frostbiteSlam' },
+    { pair: ['legAim', 'bolt'], result: 'stormpiercerArrow' },
+    { pair: ['bladeSlash', 'fire'], result: 'emberCleave' },
+    { pair: ['cure', 'shieldBash'], result: 'sanctuaryBash' },
   ];
+
+  (function registerSprint32Cards() {
+    const mk = (id, name, cat, cost, type, target, rMin, rMax, aoe, vfx, pwr, blk, desc, extra = {}) => {
+      const mkRank = (idx, mult) => ({
+        name: idx === 0 ? name : idx === 1 ? `${name} II` : `${name} III`,
+        power: pwr ? Number((pwr * mult).toFixed(2)) : 0,
+        ...(blk ? { block: Math.round(blk * mult) } : {}),
+        ...(extra.aoeScale ? { aoe: Math.min(2, aoe + idx) } : {}),
+        desc,
+      });
+      CARDS[id] = {
+        id, category: cat, cost, type, target, rangeMin: rMin, rangeMax: rMax, aoe, vfx, ...extra,
+        ranks: [mkRank(0, 1), mkRank(1, 1.32), mkRank(2, 1.68)],
+      };
+    };
+    const mkEvo = (id, name, cat, cost, type, target, rMin, rMax, aoe, vfx, pwr, blk, desc, extra = {}) => {
+      CARDS[id] = {
+        id, isFusionResult: true, category: cat, cost, type, target, rangeMin: rMin, rangeMax: rMax, aoe, vfx, ...extra,
+        ranks: [
+          { name, power: pwr, ...(blk ? { block: blk } : {}), desc },
+          { name: `${name} ★★`, power: pwr ? Number((pwr * 1.15).toFixed(2)) : 0, ...(blk ? { block: Math.round(blk * 1.2) } : {}), desc },
+          { name: `${name} ★★★`, power: pwr ? Number((pwr * 1.38).toFixed(2)) : 0, ...(blk ? { block: Math.round(blk * 1.45) } : {}), desc },
+        ],
+      };
+    };
+
+    // 33 Branch Base Skills
+    mk('arcJolt', 'Arc Jolt', 'magic', 1, 'mag', 'enemy', 1, 3, 0, 'bolt', 1.35, 0, 'Lightning jolt (135% MAG) + +1 Energy on hit.', { energyOnHit: 1 });
+    mk('galeStep', 'Gale Step', 'utility', 1, 'utility', 'self', 0, 0, 0, 'buff', 0, 6, '+3 Move, +6 Block & Draw 1 card.', { moveBoost: 3, draw: 1 });
+    mk('stormVein', 'Storm Vein', 'magic', 1, 'mag', 'enemy', 1, 3, 1, 'bolt', 1.15, 0, 'Cross (+) lightning surge (115% MAG) + Slow.', { status: 'slow' });
+    mk('cinderSurge', 'Cinder Surge', 'magic', 1, 'mag', 'enemy', 1, 3, 1, 'fire', 1.25, 0, 'Cross (+) flame burst (125% MAG) + ignites tiles.');
+    mk('hearthBellows', 'Hearth Bellows', 'utility', 1, 'buff', 'self', 0, 0, 0, 'fire', 0, 8, 'ATK+ buff, +8 Block & +1 Energy.', { buff: 'atkUp', energyGain: 1 });
+    mk('slagBrand', 'Slag Brand', 'magic', 1, 'mag', 'enemy', 1, 3, 0, 'fire', 1.35, 0, 'Molten brand (135% MAG) + DEF-.', { status: 'defDown' });
+    mk('ridgeSight', 'Ridge Sight', 'attack', 1, 'ranged', 'enemy', 2, 5, 0, 'arrow', 1.35, 0, 'Long-range sniper shot (Rng 5, 135% ATK).');
+    mk('heartseeker', 'Heartseeker', 'attack', 1, 'ranged', 'enemy', 2, 4, 0, 'arrow', 1.45, 0, 'Piercing shot (145% ATK, ignores 50% DEF).', { ignoreDef: 0.5 });
+    mk('hawkeyeStance', 'Hawkeye Stance', 'utility', 1, 'buff', 'self', 0, 0, 0, 'buff', 0, 6, 'Arms Guaranteed Crit + +6 Block & Draw 1.', { grantCrit: true, draw: 1 });
+    mk('gustArrow', 'Gust Arrow', 'attack', 1, 'ranged', 'enemy', 2, 4, 0, 'arrow', 1.25, 0, 'Wind arrow (125% ATK) + Knockback!', { knockback: 1 });
+    mk('skydrift', 'Skydrift', 'utility', 1, 'utility', 'self', 0, 0, 0, 'buff', 0, 8, '+3 Move & +8 Block.', { moveBoost: 3 });
+    mk('hailVolley', 'Hail Volley', 'attack', 2, 'ranged', 'enemy', 2, 4, 1, 'ice', 1.2, 0, 'Cross (+) frost arrows (120% ATK) + Slow.', { status: 'slow' });
+    mk('snareTrap', 'Snare Trap', 'attack', 1, 'ranged', 'enemy', 1, 3, 0, 'arrow', 1.15, 0, 'Hunting snare (115% ATK) + Slow & DEF-.', { status: 'slow' });
+    mk('packHowl', 'Pack Howl', 'utility', 1, 'buff', 'ally', 0, 2, 1, 'buff', 0, 8, 'Rally allies: ATK+ & +8 Block.', { buff: 'atkUp' });
+    mk('fangLunge', 'Fang Lunge', 'attack', 1, 'phys', 'enemy', 1, 2, 0, 'slash', 1.4, 0, 'Feral lunge (140% ATK) + 35% Lifesteal.', { drain: 0.35 });
+    mk('ironBulwark', 'Iron Bulwark', 'defend', 1, 'block', 'self', 0, 0, 0, 'block', 0, 16, '+16 Block & DEF+.', { buff: 'defUp' });
+    mk('aegisSlam', 'Aegis Slam', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'bash', 1.25, 10, 'Shield slam (125% ATK), Knockback + 10 Block.', { knockback: 1 });
+    mk('holdTheLine', 'Hold the Line', 'defend', 1, 'block', 'ally', 0, 2, 1, 'block', 0, 12, 'Grant +12 Block to allies in Cross (+).');
+    mk('sunderCleave', 'Sunder Cleave', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'slash', 1.45, 0, 'Heavy cleave (145% ATK) + DEF-.', { status: 'defDown' });
+    mk('frostMaul', 'Frost Maul', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'ice', 1.4, 0, 'Glacial maul (140% ATK) + Slow.', { status: 'slow' });
+    mk('cragBreaker', 'Crag Breaker', 'attack', 2, 'phys', 'enemy', 1, 2, 1, 'bash', 1.35, 0, 'Cross (+) earth slam (135% ATK) + Knockback.', { knockback: 1 });
+    mk('parryStance', 'Parry Stance', 'defend', 1, 'block', 'self', 0, 0, 0, 'block', 0, 12, '+12 Block & +1 Parry.', { grantParry: 1 });
+    mk('steelRiposte', 'Steel Riposte', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'slash', 1.35, 8, 'Counter-slash (135% ATK) + 8 Block.');
+    mk('oathDraw', 'Oath Draw', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'slash', 1.3, 0, 'Swift draw (130% ATK) + Draw 1 card.', { draw: 1 });
+    mk('sunlance', 'Sunlance', 'magic', 1, 'mag', 'enemy', 1, 4, 0, 'holy', 1.4, 0, 'Radiant spear (140% MAG, ×1.5 vs Undead).', { bonusUndead: 1.5 });
+    mk('dawnWard', 'Dawn Ward', 'defend', 1, 'block', 'ally', 0, 3, 0, 'holy', 0, 15, '+15 Shield & DEF+ to an ally.', { buff: 'defUp' });
+    mk('radiantFlare', 'Radiant Flare', 'magic', 1, 'mag', 'enemy', 1, 3, 1, 'holy', 1.2, 0, 'Cross (+) solar burst (120% MAG) + ATK-.', { status: 'atkDown' });
+    mk('hearthBrew', 'Hearth Brew', 'heal', 1, 'heal', 'ally', 0, 3, 0, 'heal', 1.3, 6, 'Warm brew heals ally + 6 Block & cleanses.', { cureStatus: true });
+    mk('skaldSong', 'Skald Song', 'utility', 1, 'buff', 'ally', 0, 3, 1, 'buff', 0, 0, 'Inspires allies: ATK+ & +20 CT.', { buff: 'atkUp', ctBoost: 20 });
+    mk('ironMead', 'Iron Mead', 'defend', 1, 'block', 'ally', 0, 2, 0, 'buff', 0, 14, '+14 Block & +1 Energy.', { energyGain: 1 });
+    mk('spiritMend', 'Spirit Mend', 'heal', 1, 'heal', 'ally', 0, 3, 1, 'heal', 1.15, 0, 'Cross (+) spirit heal + cleanses debuffs.', { cureStatus: true });
+    mk('cairnCall', 'Cairn Call', 'magic', 1, 'mag', 'enemy', 1, 3, 0, 'summon', 1.25, 8, 'Summons spirit surge (125% MAG) + 8 Block.', { summonSpirit: 'summonFox' });
+    mk('soulTether', 'Soul Tether', 'heal', 1, 'heal', 'ally', 0, 3, 0, 'holy', 1.2, 10, 'Heals ally + 10 Block & +15 CT.', { ctBoost: 15 });
+
+    // 37 Evolved Cross-Fusion Cards
+    mkEvo('chainTempest', 'Chain Tempest', 'magic', 2, 'mag', 'enemy', 1, 4, 1, 'bolt', 2.05, 0, 'Cross (+) storm surge (205% MAG) + Slow & +1 EN.', { status: 'slow', energyOnHit: 1 });
+    mkEvo('thunderBlink', 'Thunder Blink', 'magic', 1, 'mag', 'enemy', 1, 4, 0, 'bolt', 1.85, 10, 'Lightning strike (185% MAG) + +3 Move & 10 Block.', { moveBoost: 3 });
+    mkEvo('skybreakerArc', 'Skybreaker Arc', 'magic', 2, 'mag', 'enemy', 1, 4, 2, 'bolt', 1.95, 0, '3×3 sky-splitting storm (195% MAG) + Slow!', { status: 'slow' });
+    mkEvo('hearthnova', 'Hearthnova', 'magic', 2, 'mag', 'enemy', 1, 3, 2, 'fire', 2.05, 0, '3×3 blazing nova (205% MAG) + ignites tiles!');
+    mkEvo('forgeEruption', 'Forge Eruption', 'magic', 2, 'mag', 'enemy', 1, 3, 1, 'fire', 2.1, 12, 'Cross (+) eruption (210% MAG) + +12 Block & ATK+.', { buff: 'atkUp' });
+    mkEvo('moltenShatter', 'Molten Shatter', 'magic', 1, 'mag', 'enemy', 1, 4, 0, 'fire', 2.25, 0, 'Molten execution (225% MAG, ignores 50% DEF) + DEF-.', { ignoreDef: 0.5, status: 'defDown' });
+    mkEvo('crownSplitter', 'Crown Splitter', 'attack', 2, 'ranged', 'enemy', 2, 6, 0, 'arrow', 2.35, 0, 'Apex sniper shot (Rng 6, 235% ATK, Guaranteed Crit!).', { guaranteedCritCast: true });
+    mkEvo('executionBolt', 'Execution Bolt', 'attack', 1, 'ranged', 'enemy', 2, 5, 0, 'arrow', 2.2, 0, 'Armor-piercing bolt (220% ATK, ignores 75% DEF).', { ignoreDef: 0.75 });
+    mkEvo('falconLock', 'Falcon Lock', 'attack', 1, 'ranged', 'enemy', 2, 5, 0, 'arrow', 1.95, 8, 'Guaranteed Crit shot (195% ATK) + Draw 1 & 8 Block.', { guaranteedCritCast: true, draw: 1 });
+    mkEvo('tempestBarrage', 'Tempest Barrage', 'attack', 2, 'ranged', 'enemy', 2, 4, 2, 'arrow', 1.85, 0, '3×3 gale arrow barrage (185% ATK) + Knockback!', { knockback: 1 });
+    mkEvo('windrunnerSalvo', 'Windrunner Salvo', 'attack', 1, 'ranged', 'enemy', 2, 4, 1, 'arrow', 1.75, 10, 'Cross (+) volley (175% ATK) + +3 Move & 10 Block.', { moveBoost: 3 });
+    mkEvo('squallStorm', 'Squall Storm', 'attack', 2, 'ranged', 'enemy', 2, 4, 2, 'ice', 1.85, 0, '3×3 hailstorm arrows (185% ATK) + Slow!', { status: 'slow' });
+    mkEvo('jawbreakerSnare', 'Jawbreaker Snare', 'attack', 1, 'ranged', 'enemy', 1, 4, 0, 'arrow', 2.15, 0, 'Crushing snare (215% ATK) + Slow & DEF-.', { status: 'defDown' });
+    mkEvo('alphaCall', 'Alpha Call', 'magic', 2, 'mag', 'enemy', 1, 3, 1, 'summon', 1.85, 12, 'Summons Ember Fox + Cross (+) strike (185% MAG) & ATK+.', { summonSpirit: 'summonFox', buff: 'atkUp' });
+    mkEvo('bloodhuntStrike', 'Bloodhunt Strike', 'attack', 1, 'phys', 'enemy', 1, 2, 0, 'slash', 2.2, 0, 'Savage strike (220% ATK) + 50% Lifesteal!', { drain: 0.5 });
+    mkEvo('glacierBastion', 'Glacier Bastion', 'defend', 1, 'block', 'self', 0, 0, 0, 'ice', 0, 26, '+26 Shield, DEF+ & chills adjacent foes.', { buff: 'defUp' });
+    mkEvo('avalancheRam', 'Avalanche Ram', 'attack', 2, 'phys', 'enemy', 1, 1, 1, 'bash', 1.95, 16, 'Cross (+) shield ram (195% ATK) + Knockback + 16 Block.', { knockback: 1 });
+    mkEvo('shieldwallVow', 'Shieldwall Vow', 'defend', 1, 'block', 'ally', 0, 2, 2, 'block', 0, 20, '3×3 party shieldwall (+20 Block & DEF+).', { buff: 'defUp' });
+    mkEvo('shatterOath', 'Shatter Oath', 'attack', 2, 'phys', 'enemy', 1, 1, 0, 'slash', 2.4, 0, 'Armor-shattering strike (240% ATK, ignores 60% DEF) + DEF-.', { ignoreDef: 0.6, status: 'defDown' });
+    mkEvo('glacialCrush', 'Glacial Crush', 'attack', 2, 'phys', 'enemy', 1, 1, 1, 'ice', 2.05, 0, 'Cross (+) frost crush (205% ATK) + Slow & 2× vs Slow!', { status: 'slow', bonusVsSlow: 2.0 });
+    mkEvo('mountainSplit', 'Mountain Split', 'attack', 2, 'phys', 'enemy', 1, 2, 2, 'bash', 1.95, 0, '3×3 tectonic slam (195% ATK) + Knockback & DEF-.', { knockback: 1, status: 'defDown' });
+    mkEvo('ironCounter', 'Iron Counter', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'slash', 1.9, 16, 'Counter-strike (190% ATK) + 16 Block & +1 Parry.', { grantParry: 1 });
+    mkEvo('solsticeEdge', 'Solstice Edge', 'attack', 2, 'phys', 'enemy', 1, 1, 1, 'slash', 2.15, 10, 'Cross (+) golden slash (215% ATK, Guaranteed Crit!) + 10 Block.', { guaranteedCritCast: true });
+    mkEvo('bladeTempest', 'Blade Tempest', 'attack', 2, 'phys', 'enemy', 1, 1, 1, 'slash', 2.0, 0, 'Whirling steel (200% ATK) + Draw 2 cards!', { draw: 2 });
+    mkEvo('solisJudgment', 'Solis Judgment', 'magic', 2, 'mag', 'enemy', 1, 4, 1, 'holy', 2.15, 0, 'Cross (+) solar judgment (215% MAG, ×1.5 vs Undead).', { bonusUndead: 1.5 });
+    mkEvo('aegisOfDawn', 'Aegis of Dawn', 'defend', 1, 'block', 'ally', 0, 3, 1, 'holy', 0, 24, 'Cross (+) +24 Shield & DEF+.', { buff: 'defUp' });
+    mkEvo('solsticeBeacon', 'Solstice Beacon', 'magic', 2, 'mag', 'enemy', 1, 4, 2, 'holy', 1.95, 10, '3×3 solar flare (195% MAG) + ATK- & +10 Block.', { status: 'atkDown' });
+    mkEvo('goldenElixir', 'Golden Elixir', 'heal', 1, 'heal', 'ally', 0, 3, 1, 'heal', 1.85, 14, 'Cross (+) grand heal + 14 Block & cleanse.', { cureStatus: true });
+    mkEvo('warhornChorus', 'Warhorn Chorus', 'utility', 1, 'buff', 'ally', 0, 3, 2, 'buff', 0, 12, '3×3 warhorn: ATK+, +12 Block & +30 CT!', { buff: 'atkUp', ctBoost: 30 });
+    mkEvo('jarlsFeast', "Jarl's Feast", 'defend', 1, 'block', 'ally', 0, 2, 1, 'buff', 0, 22, 'Cross (+) +22 Block & +1 Energy.', { energyGain: 1 });
+    mkEvo('ancestralGrace', 'Ancestral Grace', 'heal', 1, 'heal', 'ally', 0, 3, 2, 'heal', 1.75, 12, '3×3 ancestral heal + 12 Block & cleanse.', { cureStatus: true });
+    mkEvo('mountainAvatar', 'Mountain Avatar', 'magic', 2, 'mag', 'enemy', 1, 3, 1, 'summon', 1.95, 14, 'Summons Cairn Bear + Cross (+) slam (195% MAG) + 14 Block.', { summonSpirit: 'summonBear' });
+    mkEvo('hearthRebirth', 'Hearth Rebirth', 'heal', 1, 'heal', 'ally', 0, 3, 0, 'holy', 1.9, 16, 'Massive heal + revives fallen ally + 16 Block & +25 CT!', { reviveHp: 60, ctBoost: 25 });
+    // 4 Cross-Job Hybrid Fusions
+    mkEvo('frostbiteSlam', 'Frostbite Slam', 'attack', 2, 'phys', 'enemy', 1, 1, 1, 'ice', 2.05, 14, 'Hybrid: Cross (+) frost bash (205% ATK) + Knockback + Slow + 14 Block!', { knockback: 1, status: 'slow' });
+    mkEvo('stormpiercerArrow', 'Stormpiercer Arrow', 'attack', 2, 'ranged', 'enemy', 2, 5, 0, 'bolt', 2.3, 0, 'Hybrid: Lightning sniper arrow (Rng 5, 230% ATK) + Slow & +1 EN!', { status: 'slow', energyOnHit: 1 });
+    mkEvo('emberCleave', 'Ember Cleave', 'attack', 2, 'phys', 'enemy', 1, 1, 1, 'fire', 2.15, 0, 'Hybrid: Cross (+) flame cleave (215% ATK) + ignites tiles & DEF-!', { status: 'defDown' });
+    mkEvo('sanctuaryBash', 'Sanctuary Bash', 'attack', 1, 'phys', 'enemy', 1, 1, 0, 'holy', 1.85, 20, 'Hybrid: Holy shield bash (185% ATK) + Knockback + 20 Block & 40% Drain!', { knockback: 1, drain: 0.4 });
+  })();
 
   function getFusionResult(cardA, cardB) {
     if (!cardA || !cardB) return null;
@@ -1035,6 +1185,83 @@
       unlockReq: null,
       skills: ['rimeLance', 'rimeWall', 'frostWard'],
       starterDeck: ['blizzard', 'blizzard', 'rimeLance', 'rimeLance', 'rimeWall', 'frostWard', 'manaSurge', 'guard'],
+    },
+    tempestskald: {
+      id: 'tempestskald', name: 'Tempest Skald', parentJob: 'blackmage', skillsetName: 'Stormcraft', role: 'Lightning Skirmisher',
+      quadrants: ['magic', 'utility'], hp: 76, mp: 36, atk: 11, mag: 23, def: 8, spd: 13, move: 4, jump: 2, rangeMin: 1, rangeMax: 3, attackType: 'mag',
+      burn: { label: '+1 Charge & +2 Move', charge: 1, move: 2 }, downfall: { name: 'Static Shell', desc: '+20% Melee DMG taken', meleeVuln: 1.2 },
+      jpPassive: { id: 'leyline', name: 'Storm Charge', cost: 40, desc: 'Every card merge grants +1 Storm Charge.' }, unlockReq: null,
+      skills: ['arcJolt', 'galeStep', 'stormVein'], starterDeck: ['bolt', 'bolt', 'arcJolt', 'arcJolt', 'galeStep', 'stormVein', 'manaSurge', 'guard'],
+    },
+    pyresmith: {
+      id: 'pyresmith', name: 'Pyresmith', parentJob: 'blackmage', skillsetName: 'Forgecraft', role: 'Pyromancer',
+      quadrants: ['magic', 'melee'], hp: 82, mp: 36, atk: 13, mag: 24, def: 10, spd: 10, move: 3, jump: 2, rangeMin: 1, rangeMax: 3, attackType: 'mag',
+      burn: { label: '+1 Charge & +8 Block', charge: 1, block: 8 }, downfall: { name: 'Overheated', desc: '+20% Ranged DMG taken', rangedVuln: 1.2 },
+      jpPassive: { id: 'leyline', name: 'Storm Charge', cost: 40, desc: 'Every card merge grants +1 Storm Charge.' }, unlockReq: null,
+      skills: ['cinderSurge', 'hearthBellows', 'slagBrand'], starterDeck: ['fire', 'fire', 'cinderSurge', 'cinderSurge', 'hearthBellows', 'slagBrand', 'manaSurge', 'guard'],
+    },
+    deadeye: {
+      id: 'deadeye', name: 'Deadeye', parentJob: 'archer', skillsetName: 'Sharpshot', role: 'Sniper',
+      quadrants: ['ranged'], hp: 78, mp: 20, atk: 21, mag: 10, def: 8, spd: 12, move: 3, jump: 2, rangeMin: 2, rangeMax: 5, attackType: 'ranged',
+      burn: { label: '+2 Move & +6 Block', move: 2, block: 6 }, downfall: { name: 'Tunnel Vision', desc: '+20% Melee DMG taken', meleeVuln: 1.2 },
+      jpPassive: { id: 'highDive', name: 'High Perch', cost: 35, desc: '+15% extra High-Ground DMG.' }, unlockReq: null,
+      skills: ['ridgeSight', 'heartseeker', 'hawkeyeStance'], starterDeck: ['legAim', 'legAim', 'ridgeSight', 'ridgeSight', 'heartseeker', 'hawkeyeStance', 'quickstep', 'guard'],
+    },
+    galewarden: {
+      id: 'galewarden', name: 'Gale Warden', parentJob: 'archer', skillsetName: 'Windbow', role: 'Skirmisher',
+      quadrants: ['ranged', 'utility'], hp: 80, mp: 22, atk: 19, mag: 12, def: 9, spd: 14, move: 4, jump: 3, rangeMin: 2, rangeMax: 4, attackType: 'ranged',
+      burn: { label: '+3 Move & +4 Block', move: 3, block: 4 }, downfall: { name: 'Light Frame', desc: '+20% Melee DMG taken', meleeVuln: 1.2 },
+      jpPassive: { id: 'explorer', name: 'Windstep', cost: 35, desc: 'Gaining Block grants +1 Step.' }, unlockReq: null,
+      skills: ['gustArrow', 'skydrift', 'hailVolley'], starterDeck: ['rainOfArrows', 'rainOfArrows', 'gustArrow', 'gustArrow', 'skydrift', 'hailVolley', 'quickstep', 'guard'],
+    },
+    beastwarden: {
+      id: 'beastwarden', name: 'Beastwarden', parentJob: 'archer', skillsetName: 'Wildhunt', role: 'Pack Hunter',
+      quadrants: ['ranged', 'melee'], hp: 86, mp: 22, atk: 20, mag: 12, def: 10, spd: 12, move: 4, jump: 2, rangeMin: 1, rangeMax: 3, attackType: 'ranged',
+      burn: { label: '+2 Move & +8 Block', move: 2, block: 8 }, downfall: { name: 'Feral Focus', desc: '+20% Magic DMG taken', magicVuln: 1.2 },
+      jpPassive: { id: 'highDive', name: 'High Perch', cost: 35, desc: '+15% extra High-Ground DMG.' }, unlockReq: null,
+      skills: ['snareTrap', 'packHowl', 'fangLunge'], starterDeck: ['hunterMark', 'hunterMark', 'snareTrap', 'snareTrap', 'packHowl', 'fangLunge', 'quickstep', 'guard'],
+    },
+    shieldbearer: {
+      id: 'shieldbearer', name: 'Shieldbearer', parentJob: 'knight', skillsetName: 'Bulwark', role: 'Fortress Tank',
+      quadrants: ['melee'], hp: 106, mp: 18, atk: 17, mag: 9, def: 16, spd: 9, move: 3, jump: 2, rangeMin: 1, rangeMax: 1, attackType: 'phys',
+      burn: { label: '+12 Block', block: 12 }, downfall: { name: 'Heavy Plate', desc: '+20% Magic DMG taken', magicVuln: 1.2 },
+      jpPassive: { id: 'steadfast', name: 'Steadfast', cost: 35, desc: 'Retain 50% Block between turns.' }, unlockReq: null,
+      skills: ['ironBulwark', 'aegisSlam', 'holdTheLine'], starterDeck: ['shieldBash', 'shieldBash', 'ironBulwark', 'ironBulwark', 'aegisSlam', 'holdTheLine', 'guard', 'quickstep'],
+    },
+    rimebreaker: {
+      id: 'rimebreaker', name: 'Rimebreaker', parentJob: 'knight', skillsetName: 'Shattercraft', role: 'Breaker',
+      quadrants: ['melee', 'magic'], hp: 98, mp: 20, atk: 22, mag: 12, def: 13, spd: 10, move: 3, jump: 2, rangeMin: 1, rangeMax: 1, attackType: 'phys',
+      burn: { label: '+8 Block & +1 Move', block: 8, move: 1 }, downfall: { name: 'Reckless Swing', desc: '+20% Flank DMG taken', flankVuln: 1.2 },
+      jpPassive: { id: 'bushido', name: 'Bushido', cost: 40, desc: '+20% Physical DMG while at 0 Block.' }, unlockReq: null,
+      skills: ['sunderCleave', 'frostMaul', 'cragBreaker'], starterDeck: ['armorBreak', 'armorBreak', 'sunderCleave', 'sunderCleave', 'frostMaul', 'cragBreaker', 'guard', 'quickstep'],
+    },
+    oathwarden: {
+      id: 'oathwarden', name: 'Oathwarden', parentJob: 'knight', skillsetName: 'Swordcraft', role: 'Duelist',
+      quadrants: ['melee', 'utility'], hp: 94, mp: 20, atk: 21, mag: 11, def: 12, spd: 12, move: 4, jump: 2, rangeMin: 1, rangeMax: 1, attackType: 'phys',
+      burn: { label: '+1 Parry & +1 Move', parry: 1, move: 1 }, downfall: { name: 'Duelist Stance', desc: '+20% Magic DMG taken', magicVuln: 1.2 },
+      jpPassive: { id: 'shadowRiposte', name: 'Oath Riposte', cost: 40, desc: 'Parrying counters adjacent foes.' }, unlockReq: null,
+      skills: ['parryStance', 'steelRiposte', 'oathDraw'], starterDeck: ['bladeSlash', 'bladeSlash', 'parryStance', 'parryStance', 'steelRiposte', 'oathDraw', 'guard', 'quickstep'],
+    },
+    sunwarden: {
+      id: 'sunwarden', name: 'Sunwarden', parentJob: 'whitemage', skillsetName: 'Solaris', role: 'Radiant Cleric',
+      quadrants: ['magic'], hp: 84, mp: 36, atk: 11, mag: 23, def: 10, spd: 11, move: 3, jump: 2, rangeMin: 1, rangeMax: 3, attackType: 'mag',
+      burn: { label: '+10 Heal & +6 Block', heal: 10, block: 6 }, downfall: { name: 'Sunbound', desc: '+20% Melee DMG taken', meleeVuln: 1.2 },
+      jpPassive: { id: 'benediction', name: 'Benediction', cost: 35, desc: 'Healing spells also grant +8 Block.' }, unlockReq: null,
+      skills: ['sunlance', 'dawnWard', 'radiantFlare'], starterDeck: ['holyLight', 'holyLight', 'sunlance', 'sunlance', 'dawnWard', 'radiantFlare', 'cure', 'guard'],
+    },
+    meadskald: {
+      id: 'meadskald', name: 'Meadskald', parentJob: 'whitemage', skillsetName: 'Skaldcraft', role: 'Warband Support',
+      quadrants: ['utility', 'magic'], hp: 86, mp: 32, atk: 12, mag: 19, def: 10, spd: 12, move: 3, jump: 2, rangeMin: 1, rangeMax: 2, attackType: 'mag',
+      burn: { label: '+12 Heal & Draw 1', heal: 12, draw: 1 }, downfall: { name: 'Open Chorus', desc: '+20% Ranged DMG taken', rangedVuln: 1.2 },
+      jpPassive: { id: 'chronoshift', name: 'Chronoshift', cost: 35, desc: '+1 extra Free Card Shift per turn.' }, unlockReq: null,
+      skills: ['hearthBrew', 'skaldSong', 'ironMead'], starterDeck: ['protect', 'protect', 'hearthBrew', 'hearthBrew', 'skaldSong', 'ironMead', 'cure', 'guard'],
+    },
+    spiritcaller: {
+      id: 'spiritcaller', name: 'Spiritcaller', parentJob: 'whitemage', skillsetName: 'Cairn Lore', role: 'Spirit Healer',
+      quadrants: ['magic', 'utility'], hp: 82, mp: 38, atk: 11, mag: 22, def: 9, spd: 11, move: 3, jump: 2, rangeMin: 1, rangeMax: 3, attackType: 'mag',
+      burn: { label: '+10 Heal & +1 Charge', heal: 10, charge: 1 }, downfall: { name: 'Spirit Tether', desc: '+20% Physical DMG taken', physVuln: 1.2 },
+      jpPassive: { id: 'totemBond', name: 'Cairn Pact', cost: 35, desc: 'Invocation cards grant +8 Block & +10 CT.' }, unlockReq: null,
+      skills: ['spiritMend', 'cairnCall', 'soulTether'], starterDeck: ['cure', 'cure', 'spiritMend', 'spiritMend', 'cairnCall', 'soulTether', 'protect', 'guard'],
     },
   };
 
