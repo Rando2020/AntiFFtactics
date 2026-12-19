@@ -1170,22 +1170,35 @@
       hit -= TERRAIN_INFO[tTile.terrain].evade || 0;
     }
 
-    // Tactical Enemy Counter-Traits (Rune Ward, Cinder Veil, Ridge Sniper)
+    // Tactical Enemy Counter-Traits (Rune Ward, Cinder Veil, Ridge Sniper, Thorns, Grave Parry)
     const defTrait = target.team === 'enemy' && ENEMY_TRAITS ? ENEMY_TRAITS[target.job] : null;
     if (defTrait) {
       if (defTrait.magicMult && spec.type === 'mag') {
         baseDmg *= defTrait.magicMult;
-        tags.push('WARD -50%');
+        tags.push('⚠ RUNE WARD -50%');
       }
       if (defTrait.physMult && spec.type !== 'mag') {
         baseDmg *= defTrait.physMult;
-        tags.push('VEIL -50%');
+        tags.push('⚠ CINDER VEIL -50%');
       }
+      const isAdjMelee = spec.type === 'phys' && manhattan(attacker.x, attacker.y, target.x, target.y) <= 1;
+      if (isAdjMelee && defTrait.thorns) tags.push(`⚠ THORNS -${defTrait.thorns}`);
+      if (isAdjMelee && defTrait.parryCounter) tags.push(`⚠ GRAVE PARRY -${defTrait.parryCounter}`);
     }
     const atkTrait = attacker.team === 'enemy' && ENEMY_TRAITS ? ENEMY_TRAITS[attacker.job] : null;
     if (atkTrait && atkTrait.highGroundBonus && heightDiff > 0) {
       baseDmg *= 1 + atkTrait.highGroundBonus;
       tags.push('SNIPER +20%');
+    }
+
+    // Elemental Tile Combo Forecast
+    const tgtHz = state.hazards.get(tileKey(target.x, target.y));
+    if (spec.vfx === 'fire' && tgtHz?.kind === 'frost') tags.push('🔥 MELT');
+    else if (spec.vfx === 'ice' && tgtHz?.kind === 'fire') tags.push('💨 STEAM');
+    else if (spec.vfx === 'bolt' && (tgtHz?.kind === 'frost' || tgtHz?.kind === 'shock' || tTile?.terrain === 'W' || tTile?.terrain === 'C')) tags.push('⚡ ARC');
+
+    if (attacker.guaranteedCrit || spec.guaranteedCritCast) {
+      tags.push('✦ GUARANTEED CRIT');
     }
 
     // Class Downfall vulnerabilities on target (stored as multipliers e.g. 1.2 = +20%)
@@ -4702,8 +4715,14 @@
     }
 
     dom.fcHit.textContent = `${prev.hit}% HIT`;
+    dom.fcTags.classList.add('forecast-tags-row');
     dom.fcTags.innerHTML = prev.tags
-      .map((t) => `<span class="fc-tag ${t === 'LETHAL' || t.includes('UPHILL') ? 'danger' : ''}">${t}</span>`)
+      .map((t) => {
+        const isWarn = t.includes('⚠') || t === 'LETHAL' || t.includes('UPHILL');
+        const isCombo = t.includes('MELT') || t.includes('STEAM') || t.includes('ARC') || t.includes('SHATTER');
+        const cls = isWarn ? 'ftag-warn danger' : isCombo ? 'ftag-combo' : 'ftag-buff';
+        return `<span class="fc-tag forecast-tag ${cls}">${escapeHtml(t)}</span>`;
+      })
       .join('');
   }
 
