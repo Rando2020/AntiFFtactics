@@ -3,15 +3,13 @@
 A **2.5D Nordic-Alpine HD-2D Tactical Roguelike Deckbuilder** inspired by *Final Fantasy Tactics*, *Slay the Spire*, *Reverse: 1999*, and *Into the Breach*—built in zero-dependency vanilla HTML5 Canvas, WebGL2/Web Audio, CSS, and JavaScript (offline PWA-enabled).
 
 ## Core Features
-- **Isometric 2.5D Diorama Combat**: Smooth 90° FFT-style turntable camera (`Q`/`E`), 2-finger pinch & mouse-wheel zoom/pan, dynamic hearth-light & shadow mechanics, and *Into the Breach* knockback/collision physics (barrels, shattering glacier obelisks, cliff-falls).
-- **Card Fusion Deckbuilder**: Adjacent matching cards automatically fuse (`Base → -era → -orn`) for upgraded AoE, damage, and Ancient Nordic Spell Incantations on Crits & Tier III casts.
-- **12 Playable Jobs & 4 Heroes**: **Gunnar** (*Shield Brother*), **Signe** (*Highland Stride*), **Mikkel** (*Kindled Craft*), and **Hilda** (*Hearth Ember*) with Tier I–III rule-breaking passives, interactive 4-quadrant Job Venn map, and the **Cairn Caller** summoner job calling live Spirit Familiars.
-- **Nordic HD-2D Art & VFX**:
-  - 2× Retina pixel-art hero, enemy, and boss sprites with reactive 1px silhouette outlines & white impact hit-flashes.
-  - 10 isometric terrain block tiles & 19 living diorama props (wind-swaying pines, hearth braziers, frozen waterfalls, glowing rune monoliths, snow-dusted cairn stones).
-  - WebGL2/Canvas HDR shockwaves, RGB chromatic crit split, isometric ground Nordic rune sigils, 3D floor-bouncing impact debris, persistent elemental tile decals, and Northern Lights aurora.
-- **Adaptive Procedural Nordic Audio**: Pure Web Audio synthesizer with 3-beat spell foley and dynamic `hub` / `battle` / `boss` / `underpeak` soundscape.
-- **Roguelike Progression**: Seeded Daily Climb with Mutators, 24 build-defining Relics, Mystery Events, 6 Surface Biomes + 2 subterranean **Underpeak** stages, Ashwood Training Yard tutorial, and cross-device Save Export/Import.
+- **Isometric 2.5D Diorama Combat**: Smooth 90° FFT-style turntable camera (`Q`/`E`), 2-finger pinch & mouse-wheel zoom/pan, *Into the Breach* `↶ Undo Move` (`Z`), `⚡ 1× / 2×` Combat Speed toggle, dynamic hearth-light & shadow mechanics, and knockback/collision physics (barrels, shattering glacier obelisks, cliff-falls).
+- **Intentional Drag-to-Fuse & 40 Evolution Recipes**: Grab and drag cards together with live `#fusion-preview-pill` evolution previews (`Base + Branch → Evolved Mythic Card`), active-hero `✦ Combos` fusion peek, and Branch Signature Burn Twists.
+- **24 Playable Jobs (12 Core + 12 Advanced Branches) & 4 Heroes**: **Gunnar** (*Shield Brother*), **Signe** (*Highland Stride*), **Mikkel** (*Kindled Craft*), and **Hilda** (*Hearth Ember*) with Visual Job Skill Trees, Secondary Cross-Job deck blending, Tier I–III Oathstone passives, and the **Cairn Caller** spirit summoner.
+- **Tactical Counterplay, 3-Turn Crystallization & 5-Tier Rimeglass Crystals**: Enemy Counter-Traits (*Bramble Thorns*, *Rune Ward*, *Cinder Veil*, *Grave Parry*, *Ridge Sniper*, *Raider Buckler*), smarter flanking/high-ground/crystal-shattering AI, Frostbite Scars on revive, and 5-tier glowing Rimeglass Crystal loot beams granting 1-slot Carried Oath cards.
+- **Living Interactive Longhouse Hub & Illuminated Parchment UI**: Full-bleed Nordic Longhouse hub with flickering hearth, aurora archway snow, 5 diegetic hotspots, 4 live clickable hero standees, aged-vellum parchment modals, 24 watercolor Relics, Battle Spoils + 6-Slot Shared Party Bag (0 EN, 1/turn), and 4-stat Illuminated Run Recap.
+- **Boss Phase 2 Awakening & 3-Depth Underpeak Finale**: Dramatic ≤50% HP Boss Phase 2 cut-in banners, weather/hazard shifts, and telegraphed `★★★` AoE spells across 6 Surface Biomes + 3 subterranean **Underpeak** depths culminating in the **Solstice Sovereign**.
+- **Adaptive Procedural Nordic Audio**: Pure Web Audio synthesizer with 3-beat spell foley, 5-tier crystal chimes, hearth crackle, and dynamic `hub` / `battle` / `boss` / `underpeak` soundscape.
 
 ## Play Locally
 Serve the repository root with any static HTTP server (zero build step required):

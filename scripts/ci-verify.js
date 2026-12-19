@@ -51,7 +51,7 @@ if (!daily.seed || !daily.mutator?.id) throw new Error('Invalid daily challenge'
 
 // 5. Content & Balance integrity checks
 const jobs = Object.values(G.JOBS);
-if (jobs.length < 12) throw new Error(`Expected >= 12 jobs, found ${jobs.length}`);
+if (jobs.length < 24) throw new Error(`Expected >= 24 jobs, found ${jobs.length}`);
 if (!G.JOBS.cairncaller) throw new Error('Missing 12th job: cairncaller');
 for (const cid of ['summonFox', 'summonStag', 'summonRaven', 'summonBear']) {
   if (!G.CARDS[cid]) throw new Error(`Missing Cairn Caller invocation card: ${cid}`);
@@ -60,8 +60,19 @@ for (const j of jobs) {
   if (!j.quadrants?.length || !j.burn?.label || !j.downfall?.name || !j.jpPassive?.id) {
     throw new Error(`Incomplete job spec: ${j.id}`);
   }
+  for (const cid of [...(j.skills || []), ...(j.starterDeck || [])]) {
+    if (!G.CARDS[cid]) throw new Error(`Job ${j.id} references missing card: ${cid}`);
+  }
   const deck = G.makeDeckFromJob(j.id);
   if (deck.length < 6) throw new Error(`Starter deck too small for ${j.id}`);
+}
+if (!Array.isArray(G.FUSION_RECIPES) || G.FUSION_RECIPES.length < 40) {
+  throw new Error(`Expected >= 40 FUSION_RECIPES, found ${G.FUSION_RECIPES?.length || 0}`);
+}
+for (const r of G.FUSION_RECIPES) {
+  if (!G.CARDS[r.pair[0]] || !G.CARDS[r.pair[1]] || !G.CARDS[r.result]) {
+    throw new Error(`Invalid fusion recipe: ${JSON.stringify(r)}`);
+  }
 }
 
 if (G.STAGES.length !== 6) throw new Error(`Expected 6 biome stages, found ${G.STAGES.length}`);
@@ -86,8 +97,8 @@ if (relicAtlasPng.readUInt32BE(16) !== 1536 || relicAtlasPng.readUInt32BE(20) !=
   throw new Error('Relic atlas must be 1536x1024');
 }
 if (M.RUN_RELICS.length !== 24) throw new Error(`Expected 24 Run Relics, found ${M.RUN_RELICS.length}`);
-if (!Array.isArray(G.UNDERPEAK_STAGES) || G.UNDERPEAK_STAGES.length < 2) {
-  throw new Error('Expected at least 2 UNDERPEAK_STAGES');
+if (!Array.isArray(G.UNDERPEAK_STAGES) || G.UNDERPEAK_STAGES.length < 3) {
+  throw new Error('Expected at least 3 UNDERPEAK_STAGES');
 }
 for (const ust of G.UNDERPEAK_STAGES) {
   if (!ust.buildEnemies().length || !ust.grid || ust.grid.length !== 10) {
@@ -112,6 +123,7 @@ console.log('STUDIO_CI_PASS', JSON.stringify({
   stages: G.STAGES.length,
   underpeakStages: G.UNDERPEAK_STAGES.length,
   jobs: jobs.length,
+  fusionRecipes: G.FUSION_RECIPES.length,
   heroPassives: Object.keys(M.HERO_PASSIVES).length,
   relics: M.RUN_RELICS.length,
   mysteryEvents: G.MYSTERY_EVENTS.length,

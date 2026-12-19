@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v3-underpeak';
+const CACHE_NAME = 'cairnbound-v4-solstice';
 
 const PRECACHE_URLS = [
   './',
@@ -6,12 +6,18 @@ const PRECACHE_URLS = [
   './style.css',
   './audio.js',
   './sprites.js',
+  './diorama-assets.js',
   './vfx3d.js',
   './meta.js',
   './maps.js',
   './game.js',
   './manifest.json',
   './assets/icons/relics_watercolor.png',
+  './assets/ui/longhouse_hub.jpg',
+  './assets/ui/panel_wide.png',
+  './assets/ui/portrait_frame.png',
+  './assets/ui/banner_crimson.png',
+  './assets/ui/wax_seal.png',
   './assets/ui/underpeak/frame1.webp',
   './assets/ui/underpeak/frame2.webp',
   './assets/ui/underpeak/frame3.webp',
