@@ -3054,6 +3054,7 @@
         const mergeCls = card.rank < 3 && (mergeCounts[inst.cardId] || 0) >= 2 ? 'can-merge' : '';
         return `
           <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" data-idx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
+            <span class="card-hotkey">${idx + 1}</span>
             <div>
               <div class="card-top">
                 <span class="card-name"><span class="card-glyph">${getCardGlyph(card)}</span>${escapeHtml(card.displayName)}</span>
@@ -4652,7 +4653,7 @@
       dom.intentReadout.classList.remove('hidden');
       dom.intentReadout.innerHTML = it.inRangeNow
         ? `INTENT: <b>${escapeHtml(it.skillName)}</b> → ${escapeHtml(it.targetName)} (Threat!)`
-        : `INTENT: Advancing toward <b>${escapeHtml(it.targetName)}</b>`;
+        : `INTENT: Advancing (${escapeHtml(it.skillName || 'Attack')}) → <b>${escapeHtml(it.targetName)}</b>`;
     } else {
       dom.intentReadout.classList.add('hidden');
     }
@@ -6273,15 +6274,51 @@
           })
           .join('');
 
+    const fallenHeroes = campaign.roster.filter((h) => h.hpPersist !== null && h.hpPersist <= 1);
+    const bagRoom = getBagCapacity() - getBagCount();
+    const restockBtnHtml = `<button id="btn-shrine-restock" class="secondary-btn" ${bagRoom <= 0 ? 'disabled' : ''}>🔥 Restock Party Pack (+1 Hearth Draught &amp; +1 Rimeflask • Bag ${getBagCount()}/${getBagCapacity()})</button>`;
+    const rekindleBtnHtml = fallenHeroes.length
+      ? `<button id="btn-shrine-rekindle" class="secondary-btn" style="border-color:#7ce8ff;color:#8bf7ff;">✦ Re-kindle Fallen (${fallenHeroes.map((h) => h.name).join(', ')} → 65% HP)</button>`
+      : '';
+
     dom.runNodePanel.innerHTML = `
       <h3 style="color:var(--fft-accent);margin-top:0;">✦ Hearth Shrine</h3>
       <p>The shelter fire restores your warband's vitality (+100% HP &amp; +20 Renown). Choose one free Card Upgrade (+):</p>
       <div style="margin-bottom:10px;">${heroRows}</div>
       <div style="margin-bottom:10px;">${upgButtons}</div>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${restockBtnHtml}
+        ${rekindleBtnHtml}
         <button id="btn-shrine-heal" class="primary-btn">Rest &amp; Advance →</button>
       </div>
     `;
+
+    const restockBtn = document.getElementById('btn-shrine-restock');
+    if (restockBtn) {
+      restockBtn.addEventListener('click', () => {
+        if (getBagCount() < getBagCapacity()) {
+          campaign.bag.hearthDraught = (campaign.bag.hearthDraught || 0) + 1;
+        }
+        if (getBagCount() < getBagCapacity()) {
+          campaign.bag.rimeflask = (campaign.bag.rimeflask || 0) + 1;
+        }
+        SFX.victory();
+        restockBtn.disabled = true;
+        restockBtn.textContent = `✓ Party Pack Restocked (Bag ${getBagCount()}/${getBagCapacity()})`;
+      });
+    }
+
+    const rekindleBtn = document.getElementById('btn-shrine-rekindle');
+    if (rekindleBtn) {
+      rekindleBtn.addEventListener('click', () => {
+        fallenHeroes.forEach((h) => {
+          const maxHp = computeHeroStats(h).hp;
+          h.hpPersist = Math.max(1, Math.round(maxHp * 0.65));
+        });
+        SFX.heal();
+        renderShrineNode();
+      });
+    }
 
     dom.runNodePanel.querySelectorAll('button[data-shrine-upg]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -7760,6 +7797,15 @@
       SFX.cursor();
     } else if (e.key === 'z' || e.key === 'Z') {
       performUndoMove();
+    } else if (state.mode === 'hand' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && e.key >= '1' && e.key <= '6') {
+      onCardClicked(Number(e.key) - 1);
+    } else if (state.mode === 'hand' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && (e.key === 'b' || e.key === 'B')) {
+      dom.btnBurnMode.click();
+    } else if (state.mode === 'hand' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && (e.key === 'c' || e.key === 'C')) {
+      if (dom.btnCombosPeek) dom.btnCombosPeek.click();
+    } else if (state.mode === 'hand' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && e.key === ' ') {
+      e.preventDefault();
+      dom.btnEndTurn.click();
     } else if (e.key === 'Escape') {
       handleCancel();
     } else if (e.key === 'Enter' || e.key === ' ') {

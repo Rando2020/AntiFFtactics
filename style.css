@@ -3165,6 +3165,48 @@ button:disabled {
     0 4px 10px rgba(0, 0, 0, 0.48);
 }
 
+/* ==========================================================================
+   Sprint 37 — Desktop Card Hotkey Corner Keycap (1–6)
+   ========================================================================== */
+.card-hotkey {
+  position: absolute;
+  top: -7px;
+  left: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #2d2217 0%, #16100b 100%);
+  border: 1px solid #d4b068;
+  color: #ffe8a8;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 244, 214, 0.28);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.spire-card.can-merge::after {
+  left: 13px;
+}
+
+@media (hover: none), (max-width: 760px) {
+  .card-hotkey {
+    display: none;
+  }
+
+  .spire-card.can-merge::after {
+    left: -5px;
+  }
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -5971,6 +6013,7 @@ button:disabled {
   .run-recap-stat { padding: 13px 11px; }
   .run-recap-stat b, .run-recap-stat strong, .run-recap-stat .recap-val { font-size: 24px; }
   .run-recap-stat span, .run-recap-stat small, .run-recap-stat .recap-label { font-size: 12px; }
+  .card-hotkey { width: 20px; height: 20px; font-size: 11.5px; top: -8px; left: -7px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
