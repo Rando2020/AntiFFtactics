@@ -1496,6 +1496,21 @@
       { speaker: 'Hilda', team: 'player', line: 'I pulled you off the scree twenty years ago so you’d live, Audun—not freeze the fjord to ash. Step away from the Sunstone Dial.' },
       { speaker: 'High Seer Audun', team: 'enemy', line: 'Light the Beacon and the Sleeping Fire wakes before noon reaches the harbor. Draw steel—the dawn is turning.' },
     ],
+    underpeakRoots: [
+      { speaker: 'Mikkel', team: 'player', line: 'As above, as below—these petrified roots are drinking straight from the mountain’s sleeping fire.' },
+      { speaker: 'Gunnar', team: 'player', line: 'Shields up. Whatever woke when the Sun Beacon flared isn’t waiting for us to catch our breath.' },
+      { speaker: 'Rootfiend', team: 'enemy', line: 'Stone and timber remember the first winter. None tread beneath Mount Varde unbroken!' },
+    ],
+    underpeakKiln: [
+      { speaker: 'Signe', team: 'player', line: 'The air down here tastes like hammered iron and ash. Watch the basalt ledges—they’re still glowing.' },
+      { speaker: 'Hilda', team: 'player', line: 'Hold close to the cairn-light. The Ashwraiths shrug off steel—answer them with runes and flame.' },
+      { speaker: 'Ashwraith', team: 'enemy', line: 'Cinder and frost were wed beneath this peak. Feed the kiln!' },
+    ],
+    underpeakSolsticeHeart: [
+      { speaker: 'Solstice Sovereign', team: 'enemy', line: 'As Above, As Below—you broke the ice upon the crown, yet the Heart of the Still Solstice beats beneath your boots!' },
+      { speaker: 'Gunnar', team: 'player', line: 'Then we finish what we climbed for. Warband—stand together and shatter the seal for good!' },
+      { speaker: 'Mikkel', team: 'player', line: 'Every rune is charged. Let’s give Mount Varde its dawn!' },
+    ],
   };
 
   const BOSS_PHASE2_QUOTES = {
@@ -1505,6 +1520,7 @@
     volcanicForge: 'The rock’s shifting beneath us! Open every grate—burn the catwalks bright!',
     sunkenAqueduct: 'You’ll drown the whole fjord! Flood the locks—light the Rimeglass!',
     astralSpire: 'Still blind to the thaw? Then bear the mountain’s weight and wake at Ashwood Camp!',
+    underpeakSolsticeHeart: 'THE MOUNTAIN’S HEART AWAKENS — BURN IN ASH AND FROZEN OATH!',
   };
 
   const BANTER_SPEAKER_JOB = {
@@ -1527,6 +1543,98 @@
       banterToastTimer = null;
     }
     if (dom.banterToast) dom.banterToast.classList.add('hidden');
+  }
+
+  const seenStoryStages = new Set();
+  let skipAllStoryCutins = false;
+
+  function showStoryCutin(stageId, stageTitle = '') {
+    if (skipAllStoryCutins || seenStoryStages.has(stageId)) return;
+    if (typeof document === 'undefined' || !document.body) return;
+    const lines = STAGE_BANTER[stageId];
+    if (!Array.isArray(lines) || lines.length === 0) return;
+    seenStoryStages.add(stageId);
+
+    const existing = document.getElementById('story-cutin-overlay');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'story-cutin-overlay';
+    overlay.className = 'modal-backdrop';
+    let idx = 0;
+
+    const closeCutin = () => {
+      window.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.remove();
+    };
+
+    const renderStep = () => {
+      const entry = lines[idx];
+      if (!entry) {
+        closeCutin();
+        return;
+      }
+      const jobKey =
+        BANTER_SPEAKER_JOB[entry.speaker] ||
+        (entry.speaker.includes('Rootfiend') ? 'rootfiend' : entry.speaker.includes('Ashwraith') ? 'ashwraith' : 'duskknight');
+      const dots = lines.map((_, i) => `<span class="story-dot ${i === idx ? 'active' : ''}"></span>`).join('');
+      overlay.innerHTML = `
+        <div class="fft-panel story-cutin-box">
+          <div class="story-cutin-header">${escapeHtml(stageTitle || 'THE STILL SOLSTICE')}</div>
+          <div class="story-cutin-body">
+            <div class="portrait-medallion">
+              ${renderPortraitImg(entry.speaker, jobKey, 'portrait-art', entry.speaker)}
+              <img class="portrait-frame-overlay" src="./assets/ui/portrait_frame.png" alt="" />
+            </div>
+            <div class="story-cutin-text">
+              <div class="story-speaker">${escapeHtml(entry.speaker)}</div>
+              <p class="story-line">“${escapeHtml(entry.line)}”</p>
+              <div class="story-dots">${dots} <span>${idx + 1}/${lines.length}</span></div>
+            </div>
+          </div>
+          <div class="story-cutin-actions">
+            <button id="btn-story-skip" class="secondary-btn" type="button">Skip Story</button>
+            <button id="btn-story-next" class="primary-btn" type="button">${idx < lines.length - 1 ? 'Continue (Space) →' : 'Begin Battle (Space) ⚔'}</button>
+          </div>
+        </div>`;
+
+      const nextBtn = overlay.querySelector('#btn-story-next');
+      const skipBtn = overlay.querySelector('#btn-story-skip');
+      if (nextBtn) {
+        nextBtn.addEventListener('click', () => {
+          SFX.cursor();
+          idx++;
+          if (idx >= lines.length) closeCutin();
+          else renderStep();
+        });
+      }
+      if (skipBtn) {
+        skipBtn.addEventListener('click', () => {
+          SFX.cancel();
+          skipAllStoryCutins = true;
+          closeCutin();
+        });
+      }
+    };
+
+    const onKey = (e) => {
+      if (e.key === ' ' || e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        SFX.cursor();
+        idx++;
+        if (idx >= lines.length) closeCutin();
+        else renderStep();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeCutin();
+      }
+    };
+
+    document.body.appendChild(overlay);
+    renderStep();
+    window.addEventListener('keydown', onKey);
   }
 
   function showBanterToast(lines) {
@@ -1717,6 +1825,7 @@
     if (banter) {
       banter.forEach((b) => addLog(`${b.speaker}: "${b.line}"`, b.team));
       showBanterToast(banter);
+      showStoryCutin(state.stage.id, state.stage.title);
     } else {
       hideBanterToast();
     }
