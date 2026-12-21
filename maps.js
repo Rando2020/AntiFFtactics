@@ -2378,6 +2378,63 @@
     return { grid, props, playerSpawns, enemySpawns };
   }
 
+  const TRIAL_ARENA_STAGE = {
+    id: 'trialArena',
+    title: 'Ashwood Showcase Arena',
+    subtitle: 'Terraced Alpine-Glacier-Ruins — test multi-pose sprites, terrain autotiling & Drag-to-Fuse!',
+    skyTop: '#162847',
+    skyBot: '#406b99',
+    grid: parseGrid(
+      [
+        'S2 S2 R2 I2 I2 I2 I2 R2 S2 S2',
+        'S2 N2 N1 I1 I1 I1 I1 N1 N2 S2',
+        'R2 N1 N1 S1 S1 S1 S1 N1 N1 R2',
+        'N1 N1 G1 G1 S1 S1 G1 G1 N1 N1',
+        'N1 G1 G0 G0 S0 S0 G0 G0 G1 N1',
+        'N1 G1 G0 G0 S0 S0 G0 G0 G1 N1',
+        'N1 N1 G1 G1 S1 S1 G1 G1 N1 N1',
+        'R2 N1 N1 S1 S1 S1 S1 N1 N1 R2',
+        'S2 N2 N1 N1 S1 S1 N1 N1 N2 S2',
+        'S2 S2 R2 N2 N2 N2 N2 R2 S2 S2',
+      ].map((r) => r.split(' '))
+    ),
+    props: [
+      { x: 0, y: 0, kind: 'pineCluster', solid: true },
+      { x: 9, y: 0, kind: 'frozenWaterfall', solid: true },
+      { x: 2, y: 1, kind: 'runeMonolith', solid: true },
+      { x: 7, y: 1, kind: 'icepillar', solid: true },
+      { x: 1, y: 4, kind: 'torch', solid: true },
+      { x: 8, y: 4, kind: 'torch', solid: true },
+      { x: 0, y: 7, kind: 'skullCairn', solid: true },
+      { x: 9, y: 7, kind: 'crystal', solid: true },
+    ],
+    playerSpawns: [
+      { x: 4, y: 6, ct: 95 }, // Gunnar (front-left)
+      { x: 3, y: 7, ct: 75 }, // Signe
+      { x: 6, y: 7, ct: 70 }, // Mikkel
+      { x: 5, y: 6, ct: 88 }, // Hilda (front-right)
+    ],
+    buildEnemies() {
+      return [
+        createUnit({
+          id: 'tr_brigand', name: 'Frost Raider', job: 'brigand', jobTitle: 'Brigand', team: 'enemy',
+          passive: 'brigandBrawn', x: 4, y: 3, facing: 2, hp: 96, mp: 14, atk: 20, mag: 10, def: 11, spd: 10, move: 3, jump: 2, ct: 55,
+          deck: makeEnemyDeck(['bladeSlash', 'bladeSlash', 'shieldBash', 'guard']),
+        }),
+        createUnit({
+          id: 'tr_darkmage', name: 'Rime Warlock', job: 'darkmage', jobTitle: 'Dark Mage', team: 'enemy',
+          passive: 'arcaneResonance', x: 6, y: 2, facing: 2, hp: 82, mp: 32, atk: 11, mag: 22, def: 8, spd: 11, move: 3, jump: 2, ct: 50,
+          deck: makeEnemyDeck(['blizzard', 'blizzard', 'bolt', 'fire']),
+        }),
+        createUnit({
+          id: 'tr_rootfiend', name: 'Bramble Stalker', job: 'rootfiend', jobTitle: 'Rootfiend', team: 'enemy',
+          passive: 'brigandBrawn', x: 5, y: 3, facing: 2, hp: 108, mp: 16, atk: 21, mag: 12, def: 12, spd: 10, move: 3, jump: 2, ct: 48,
+          deck: makeEnemyDeck(['bladeSlash', 'armorBreak', 'guard', 'shieldBash']),
+        }),
+      ];
+    },
+  };
+
   window.GameData = {
     TERRAIN_INFO,
     CARDS,
@@ -2390,6 +2447,7 @@
     ITEM_CATALOG,
     STAGES,
     TUTORIAL_STAGE,
+    TRIAL_ARENA_STAGE,
     UNDERPEAK_STAGES,
     RUN_NODES,
     MYSTERY_EVENTS,

@@ -3883,8 +3883,36 @@
     ice: './assets/tiles/ice.png',
     basalt: './assets/tiles/basalt.png',
   };
+  const CUSTOM_POSE_SHEETS = {
+    knight: {
+      front0: './assets/sprites/sheets/knight/front0.png',
+      front1: './assets/sprites/sheets/knight/front1.png',
+      back0: './assets/sprites/sheets/knight/back0.png',
+      attack: './assets/sprites/sheets/knight/attack.png',
+    },
+    shieldbearer: {
+      front0: './assets/sprites/sheets/knight/front0.png',
+      front1: './assets/sprites/sheets/knight/front1.png',
+      back0: './assets/sprites/sheets/knight/back0.png',
+      attack: './assets/sprites/sheets/knight/attack.png',
+    },
+    whitemage: {
+      front0: './assets/sprites/sheets/whitemage/front0.png',
+      front1: './assets/sprites/sheets/whitemage/front1.png',
+      back0: './assets/sprites/sheets/whitemage/back0.png',
+      attack: './assets/sprites/sheets/whitemage/attack.png',
+    },
+    sunwarden: {
+      front0: './assets/sprites/sheets/whitemage/front0.png',
+      front1: './assets/sprites/sheets/whitemage/front1.png',
+      back0: './assets/sprites/sheets/whitemage/back0.png',
+      attack: './assets/sprites/sheets/whitemage/attack.png',
+    },
+  };
   const customSpriteImages = {};
   const customSpriteBounds = {};
+  const customPoseImages = {};
+  const customPoseBounds = {};
   const customPropImages = {};
   const customPropBounds = {};
   const customTileImages = {};
@@ -4062,6 +4090,44 @@
     return c;
   }
 
+  // Real multi-pose 2x Retina renderer (no fake back0 flip/shade or fake attack squash/stretch)
+  function renderCustomPosePngToCanvas(img, job, pose, flipX = false) {
+    const bounds = measureImageOpaqueBounds(img, customPoseBounds, `${job}:${pose}`);
+    const targetSpriteH = job === 'duskknight' ? 96 : 88;
+    const aspect = bounds.sw / Math.max(1, bounds.sh);
+    const drawW = Math.max(48, Math.min(112, Math.round(targetSpriteH * aspect)));
+    const drawH = targetSpriteH;
+    const cw = Math.max(96, drawW + 16);
+    const ch = Math.max(96, targetSpriteH + 8);
+    const baseFootY = ch - 4;
+    const destX = Math.round((cw - drawW) / 2);
+    const destY = baseFootY - drawH;
+
+    const c = document.createElement('canvas');
+    c.width = cw;
+    c.height = ch;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+
+    if (flipX && typeof ctx.save === 'function' && typeof ctx.translate === 'function' && typeof ctx.scale === 'function') {
+      ctx.save();
+      ctx.translate(cw, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, bounds.sx, bounds.sy, bounds.sw, bounds.sh, cw - destX - drawW, destY, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(img, bounds.sx, bounds.sy, bounds.sw, bounds.sh, destX, destY, drawW, drawH);
+    }
+
+    const measured = measureCanvasOpaqueY(c, destY, baseFootY);
+    c.pixelScale = 0.5;
+    c.headY = measured.headY;
+    // Anchor all real poses identically to baseFootY so zero vertical jitter occurs
+    c.footY = baseFootY;
+    return c;
+  }
+
   function renderCustomPropPngToCanvas(img, kind) {
     const bounds = measureImageOpaqueBounds(img, customPropBounds, kind);
     // 2x Retina props (pixelScale 0.5): double the logical target height
@@ -4121,6 +4187,38 @@
         // Safe in headless environments
       }
     }
+    for (const [job, poseMap] of Object.entries(CUSTOM_POSE_SHEETS)) {
+      for (const [pose, src] of Object.entries(poseMap)) {
+        try {
+          const img = new Image();
+          img.onload = () => {
+            const iw = img.naturalWidth || img.width;
+            const ih = img.naturalHeight || img.height;
+            if (!iw || !ih) return;
+            if (!customPoseImages[job]) customPoseImages[job] = {};
+            customPoseImages[job][pose] = img;
+            delete customPoseBounds[`${job}:${pose}`];
+            const prefix = `${job}:`;
+            for (const key of Object.keys(spriteCache)) {
+              if (key.startsWith(prefix)) delete spriteCache[key];
+            }
+            for (const key of Object.keys(outlinedSpriteCache)) {
+              if (key.startsWith(prefix)) delete outlinedSpriteCache[key];
+            }
+            for (const key of Object.keys(hitFlashCache)) {
+              if (key.startsWith(prefix)) delete hitFlashCache[key];
+            }
+            if (pose === 'front0') delete portraitCache[job];
+          };
+          img.onerror = () => {
+            // Fall back cleanly to single-PNG or 32x44 procedural sprite
+          };
+          img.src = src;
+        } catch (_) {
+          // Safe in headless environments
+        }
+      }
+    }
     for (const [kind, src] of Object.entries(CUSTOM_PROP_PATHS)) {
       try {
         const img = new Image();
@@ -4160,12 +4258,20 @@
   }
 
   function getSprite(job, pose, flipX) {
-    const key = `${job}:${pose}:${flipX ? 1 : 0}`;
+    const p = pose || 'front0';
+    const key = `${job}:${p}:${flipX ? 1 : 0}`;
     if (spriteCache[key]) return spriteCache[key];
 
-    const customImg = customSpriteImages[job];
+    const realPoseImg = customPoseImages[job] && customPoseImages[job][p];
+    if (realPoseImg) {
+      const canvas = renderCustomPosePngToCanvas(realPoseImg, job, p, !!flipX);
+      spriteCache[key] = canvas;
+      return canvas;
+    }
+
+    const customImg = (p === 'ko' && customPoseImages[job] && customPoseImages[job].front0) || customSpriteImages[job];
     if (customImg) {
-      const canvas = renderCustomPngToCanvas(customImg, job, pose || 'front0', !!flipX);
+      const canvas = renderCustomPngToCanvas(customImg, job, p, !!flipX);
       spriteCache[key] = canvas;
       return canvas;
     }

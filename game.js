@@ -12,6 +12,7 @@
     ITEM_CATALOG,
     STAGES,
     TUTORIAL_STAGE,
+    TRIAL_ARENA_STAGE,
     UNDERPEAK_STAGES,
     RUN_NODES,
     MYSTERY_EVENTS,
@@ -257,6 +258,7 @@
     hubTutBadge: document.getElementById('hub-tut-badge'),
     btnOpenFxlab: document.getElementById('btn-open-fxlab'),
     btnSandboxToggle: document.getElementById('btn-sandbox-toggle'),
+    btnTrialFight: document.getElementById('btn-trial-fight'),
     tutorialBanner: document.getElementById('tutorial-banner'),
     tutStepBadge: document.getElementById('tut-step-badge'),
     tutStepTitle: document.getElementById('tut-step-title'),
@@ -8723,6 +8725,18 @@
       MetaSystem.saveMeta(meta);
       SFX.cursor();
       refreshHubUI();
+    });
+  }
+  if (dom.btnTrialFight) {
+    dom.btnTrialFight.addEventListener('click', () => {
+      SFX.confirm();
+      const prevCampaign = campaign;
+      campaign = createDefaultCampaign({ baseEnergy: 3 });
+      carryHubHeroLoadouts(prevCampaign, campaign);
+      campaign.runActive = false;
+      state.underpeakDepth = 0;
+      seenStoryStages.add('trialArena');
+      loadStage(0, false, TRIAL_ARENA_STAGE);
     });
   }
   if (dom.btnFxlabExit) {
