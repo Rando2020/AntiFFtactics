@@ -350,6 +350,7 @@
     isFxLab: false,
     fxLabTarget: { x: 6, y: 4 },
     comboChain: 0,
+    dialogueSpeakerName: null,
     pendingRelicAfterDraft: false,
     lastShardBreakdown: [],
   };
@@ -1562,25 +1563,62 @@
     overlay.id = 'story-cutin-overlay';
     overlay.className = 'modal-backdrop';
     let idx = 0;
+    let typeTimer = null;
+    let isTyping = false;
+    let fullLineText = '';
+
+    const clearTypewriter = () => {
+      if (typeTimer) {
+        clearInterval(typeTimer);
+        typeTimer = null;
+      }
+      isTyping = false;
+    };
 
     const closeCutin = () => {
+      clearTypewriter();
+      state.dialogueSpeakerName = null;
       window.removeEventListener('keydown', onKey);
       if (overlay.parentNode) overlay.remove();
     };
 
+    const finishOrAdvance = () => {
+      if (isTyping) {
+        clearTypewriter();
+        const lineEl = overlay.querySelector('.story-line');
+        if (lineEl) lineEl.textContent = `“${fullLineText}”`;
+        const arrowEl = overlay.querySelector('.story-advance-arrow');
+        if (arrowEl) arrowEl.classList.remove('hidden');
+        return;
+      }
+      SFX.cursor();
+      idx++;
+      if (idx >= lines.length) closeCutin();
+      else renderStep();
+    };
+
     const renderStep = () => {
+      clearTypewriter();
       const entry = lines[idx];
       if (!entry) {
         closeCutin();
         return;
       }
+      state.dialogueSpeakerName = entry.speaker;
+      const isHero = entry.team === 'player' || ['Gunnar', 'Signe', 'Mikkel', 'Hilda'].includes(entry.speaker);
+      const sideCls = isHero ? 'fft-dlg-hero' : 'fft-dlg-enemy';
       const jobKey =
         BANTER_SPEAKER_JOB[entry.speaker] ||
         (entry.speaker.includes('Rootfiend') ? 'rootfiend' : entry.speaker.includes('Ashwraith') ? 'ashwraith' : 'duskknight');
       const dots = lines.map((_, i) => `<span class="story-dot ${i === idx ? 'active' : ''}"></span>`).join('');
+      fullLineText = entry.line;
+
       overlay.innerHTML = `
-        <div class="fft-panel story-cutin-box">
-          <div class="story-cutin-header">${escapeHtml(stageTitle || 'THE STILL SOLSTICE')}</div>
+        <div class="fft-panel story-cutin-box ${sideCls}">
+          <div class="story-cutin-header">
+            <span>${escapeHtml(stageTitle || 'THE STILL SOLSTICE')}</span>
+            <button id="btn-story-skip" class="secondary-btn story-skip-pill" type="button">Skip ✕</button>
+          </div>
           <div class="story-cutin-body">
             <div class="portrait-medallion">
               ${renderPortraitImg(entry.speaker, jobKey, 'portrait-art', entry.speaker)}
@@ -1588,43 +1626,54 @@
             </div>
             <div class="story-cutin-text">
               <div class="story-speaker">${escapeHtml(entry.speaker)}</div>
-              <p class="story-line">“${escapeHtml(entry.line)}”</p>
-              <div class="story-dots">${dots} <span>${idx + 1}/${lines.length}</span></div>
+              <p class="story-line">“”</p>
+              <div class="story-footer-row">
+                <div class="story-dots">${dots} <span>${idx + 1}/${lines.length}</span></div>
+                <span class="story-advance-arrow hidden" aria-hidden="true">▼</span>
+              </div>
             </div>
-          </div>
-          <div class="story-cutin-actions">
-            <button id="btn-story-skip" class="secondary-btn" type="button">Skip Story</button>
-            <button id="btn-story-next" class="primary-btn" type="button">${idx < lines.length - 1 ? 'Continue (Space) →' : 'Begin Battle (Space) ⚔'}</button>
           </div>
         </div>`;
 
-      const nextBtn = overlay.querySelector('#btn-story-next');
+      const box = overlay.querySelector('.story-cutin-box');
       const skipBtn = overlay.querySelector('#btn-story-skip');
-      if (nextBtn) {
-        nextBtn.addEventListener('click', () => {
-          SFX.cursor();
-          idx++;
-          if (idx >= lines.length) closeCutin();
-          else renderStep();
+      const lineEl = overlay.querySelector('.story-line');
+      const arrowEl = overlay.querySelector('.story-advance-arrow');
+
+      if (box) {
+        box.addEventListener('click', (e) => {
+          if (e.target.closest('#btn-story-skip')) return;
+          finishOrAdvance();
         });
       }
       if (skipBtn) {
-        skipBtn.addEventListener('click', () => {
+        skipBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
           SFX.cancel();
           skipAllStoryCutins = true;
           closeCutin();
         });
       }
+
+      // Classic PS1 FFT typewriter reveal (~16ms/char) with subtle cursor tick every 6 chars
+      let charPos = 0;
+      isTyping = true;
+      typeTimer = setInterval(() => {
+        charPos++;
+        if (lineEl) lineEl.textContent = `“${fullLineText.slice(0, charPos)}”`;
+        if (charPos % 6 === 1) SFX.cursor();
+        if (charPos >= fullLineText.length) {
+          clearTypewriter();
+          if (arrowEl) arrowEl.classList.remove('hidden');
+        }
+      }, 16);
     };
 
     const onKey = (e) => {
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
-        SFX.cursor();
-        idx++;
-        if (idx >= lines.length) closeCutin();
-        else renderStep();
+        finishOrAdvance();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
@@ -5394,6 +5443,18 @@
     ctx.ellipse(sx + shOffX, sy + 2 + shOffY, (10 + (uLight.total > 0 ? 1.5 : 0)) * shadowScale, 4.5 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Live Board Dialogue Spotlight (pulsing golden/crimson speech ring + 💬 indicator)
+    if (!u.ko && state.dialogueSpeakerName && (u.name === state.dialogueSpeakerName || (u.boss && state.dialogueSpeakerName.includes(u.name)))) {
+      const spPulse = 0.65 + 0.35 * Math.sin(state.tick * 0.22);
+      ctx.save();
+      ctx.strokeStyle = u.team === 'player' ? `rgba(255, 226, 122, ${spPulse})` : `rgba(255, 77, 109, ${spPulse})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy + 2, 16, 7.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Warm golden hearth-rim glow when standing in a HEARTH LIT light zone
     if (!u.ko && uLight.warm > 0) {
       ctx.fillStyle = 'rgba(255, 192, 92, 0.16)';
@@ -5525,7 +5586,12 @@
         ctx.fillText(`🛡${u.block}`, bx + barW + 3, by + 4);
       }
 
-      if (u === state.activeUnit) {
+      if (state.dialogueSpeakerName && (u.name === state.dialogueSpeakerName || (u.boss && state.dialogueSpeakerName.includes(u.name)))) {
+        const spBob = Math.round(Math.sin(state.tick * 0.22) * 2);
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('💬', Math.round(sx), by - 10 + spBob);
+      } else if (u === state.activeUnit) {
         const bob = Math.round(Math.sin(state.tick * 0.2) * 2);
         ctx.fillStyle = '#ffe45e';
         ctx.fillRect(Math.round(sx - 3), by - 7 + bob, 6, 3);

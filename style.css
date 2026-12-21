@@ -631,9 +631,9 @@ button:disabled {
 }
 
 .spire-card {
-  width: 112px;
-  min-height: 112px;
-  padding: 6px 7px;
+  width: 144px;
+  min-height: 164px;
+  padding: 8px 9px;
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -721,7 +721,7 @@ button:disabled {
 }
 
 .card-stars {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 1.2px;
   color: #ffe066;
   text-shadow: 0 0 6px rgba(255, 216, 89, 0.7);
@@ -741,8 +741,8 @@ button:disabled {
 
 .shift-btn {
   flex: 1;
-  padding: 1px 0;
-  font-size: 9px;
+  padding: 2px 0;
+  font-size: 10px;
   line-height: 1.2;
   background: rgba(14, 21, 44, 0.85);
   border: 1px solid rgba(214, 182, 105, 0.4);
@@ -762,18 +762,18 @@ button:disabled {
 
 .card-name {
   font-family: var(--font-display);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #fff;
-  line-height: 1.15;
-  letter-spacing: 0.2px;
+  line-height: 1.18;
+  letter-spacing: 0.25px;
 }
 .card-glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   margin-right: 3px;
   vertical-align: -1px;
@@ -783,14 +783,14 @@ button:disabled {
 .spire-card.upgraded .card-name { color: #7effaa; }
 
 .card-cost {
-  min-width: 18px;
-  height: 18px;
+  min-width: 21px;
+  height: 21px;
   border-radius: 50%;
   background: #e39a2b;
   color: #170e04;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -799,7 +799,7 @@ button:disabled {
 }
 
 .card-type {
-  font-size: 9px;
+  font-size: 9.5px;
   text-transform: uppercase;
   letter-spacing: 0.7px;
   color: var(--fft-accent);
@@ -807,9 +807,9 @@ button:disabled {
 }
 
 .card-desc {
-  font-size: 10px;
-  line-height: 1.25;
-  color: #d6def5;
+  font-size: 11px;
+  line-height: 1.3;
+  color: #dce4fa;
 }
 
 /* Cute Card Draw, Shift, Fuse & Burn Animations */
@@ -985,7 +985,7 @@ button:disabled {
 
 .menu-box {
   position: absolute;
-  bottom: 145px;
+  bottom: 224px;
   left: 50%;
   transform: translateX(-50%);
   width: 240px;
@@ -2909,7 +2909,7 @@ button:disabled {
 /* Illuminated Parchment-and-Gold Live Fusion Preview Banner */
 #fusion-preview-pill {
   position: fixed;
-  bottom: calc(166px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(230px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   max-width: min(460px, 92vw);
@@ -2976,7 +2976,7 @@ button:disabled {
    ========================================================================== */
 #combos-popover {
   position: fixed;
-  bottom: calc(164px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(228px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   width: min(420px, 92vw);
@@ -3431,48 +3431,122 @@ button:disabled {
 }
 
 /* ==========================================================================
-   Sprint 40 — Illuminated Nordic Parchment Pre-Battle Story Cut-in Modal
+   Sprint 40 / 41 — Classic Final Fantasy Tactics Live-Board Dialogue Boxes
    ========================================================================== */
+@keyframes fftArrowBounce {
+  0%, 100% { transform: translateY(0); opacity: 0.85; }
+  50% { transform: translateY(4px); opacity: 1; }
+}
+
 #story-cutin-overlay {
   position: fixed;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding:
-    calc(14px + env(safe-area-inset-top, 0px))
-    calc(14px + env(safe-area-inset-right, 0px))
-    calc(14px + env(safe-area-inset-bottom, 0px))
-    calc(14px + env(safe-area-inset-left, 0px));
-  background: rgba(8, 12, 22, 0.56);
-  backdrop-filter: blur(2px);
+  display: block;
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
   z-index: 42;
-  animation: modalBackdropIn 0.18s ease-out both;
+  cursor: pointer;
 }
 
 .story-cutin-box {
-  width: min(620px, 94vw);
-  max-height: 92dvh;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 18px 22px;
+  position: fixed;
+  width: min(560px, 90vw);
+  max-height: 44dvh;
+  overflow: visible;
+  padding: 13px 17px;
   border-radius: 6px;
   background:
-    linear-gradient(180deg, rgba(247, 236, 208, 0.94) 0%, rgba(235, 217, 178, 0.96) 55%, rgba(222, 198, 152, 0.97) 100%),
+    linear-gradient(180deg, rgba(247, 236, 208, 0.96) 0%, rgba(235, 217, 178, 0.97) 55%, rgba(222, 198, 152, 0.98) 100%),
     url('./assets/ui/panel_wide.png') center / 100% 100% no-repeat;
   background-color: #efe0be;
   border: 2px solid #8c6232;
   box-shadow:
     inset 0 0 0 2px rgba(255, 248, 228, 0.65),
     inset 0 0 0 4px rgba(138, 96, 46, 0.3),
-    inset 0 0 26px rgba(124, 82, 34, 0.2),
+    inset 0 0 24px rgba(124, 82, 34, 0.18),
     0 0 0 2px #2b1a0c,
-    0 18px 46px rgba(4, 3, 2, 0.84);
+    0 16px 38px rgba(4, 3, 2, 0.78);
   color: #24160c;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  animation: modalPanelIn 0.22s var(--spring-smooth) both;
+  gap: 9px;
+  animation: modalPanelIn 0.2s var(--spring-smooth) both;
+}
+
+/* Hero Speaker: Lower-Left / Bottom-Center, Portrait LEFT, Upward Speech Tail */
+.story-cutin-box.fft-dlg-hero {
+  bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  left: clamp(16px, 8vw, 120px);
+  top: auto;
+  right: auto;
+  border-color: #a87b38;
+}
+
+.story-cutin-box.fft-dlg-hero::after {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 56px;
+  width: 16px;
+  height: 16px;
+  background: #f4e7c6;
+  border-top: 2px solid #a87b38;
+  border-left: 2px solid #a87b38;
+  transform: rotate(45deg);
+  box-shadow: -2px -2px 4px rgba(12, 8, 4, 0.22);
+  pointer-events: none;
+}
+
+/* Enemy / Boss Speaker: Upper-Right / Top-Center, Portrait RIGHT, Downward Speech Tail */
+.story-cutin-box.fft-dlg-enemy {
+  top: calc(74px + env(safe-area-inset-top, 0px));
+  right: clamp(16px, 8vw, 120px);
+  bottom: auto;
+  left: auto;
+  border-color: #8f2628;
+  box-shadow:
+    inset 0 0 0 2px rgba(255, 232, 210, 0.56),
+    inset 0 0 0 4px rgba(143, 38, 40, 0.32),
+    inset 0 0 24px rgba(124, 36, 38, 0.16),
+    0 0 0 2px #2b0c10,
+    0 16px 40px rgba(4, 2, 2, 0.8);
+}
+
+.story-cutin-box.fft-dlg-enemy::after {
+  content: "";
+  position: absolute;
+  bottom: -10px;
+  right: 56px;
+  width: 16px;
+  height: 16px;
+  background: #e1c99c;
+  border-right: 2px solid #8f2628;
+  border-bottom: 2px solid #8f2628;
+  transform: rotate(45deg);
+  box-shadow: 2px 2px 4px rgba(12, 4, 4, 0.28);
+  pointer-events: none;
+}
+
+.story-cutin-box.fft-dlg-enemy .story-cutin-body {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.story-cutin-box.fft-dlg-enemy .story-cutin-copy,
+.story-cutin-box.fft-dlg-enemy .story-cutin-text-col {
+  text-align: right;
+}
+
+.story-advance-arrow {
+  display: inline-block;
+  margin-left: 6px;
+  color: #8f2628;
+  font-size: 12px;
+  font-weight: 900;
+  text-shadow: 0 0 6px rgba(214, 168, 72, 0.72);
+  animation: fftArrowBounce 0.75s ease-in-out infinite;
+  vertical-align: middle;
 }
 
 .story-cutin-header,
@@ -4820,7 +4894,7 @@ button:disabled {
 @media (max-width: 1040px) {
   .unit-card { width: 196px; padding: 6px 7px; }
   #hand-dock { max-width: calc(100vw - 420px); }
-  .spire-card { width: 96px; min-height: 100px; }
+  .spire-card { width: 114px; min-height: 128px; }
 }
 
 @media (max-width: 840px) {
@@ -4956,7 +5030,7 @@ button:disabled {
 
   /* Slim Active & Forecast Strips Above Hand Dock */
   .unit-card {
-    bottom: calc(174px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(194px + env(safe-area-inset-bottom, 0px));
     width: calc(50% - 9px);
     padding: 5px 6px;
     z-index: 11;
@@ -5119,10 +5193,18 @@ button:disabled {
 
   #hand-cards .spire-card {
     flex: 0 0 auto;
-    width: 108px;
-    min-height: 110px;
-    padding: 6px;
+    width: 122px;
+    min-height: 126px;
+    padding: 7px;
     scroll-snap-align: start;
+  }
+
+  .card-name {
+    font-size: 11.5px;
+  }
+
+  .card-desc {
+    font-size: 10px;
   }
 
   .card-glyph {
@@ -5143,7 +5225,7 @@ button:disabled {
 
   /* Battle Overlays Above Hand Dock */
   #action-banner {
-    bottom: calc(174px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(194px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100vw - 16px);
     white-space: normal;
     text-align: center;
@@ -5158,7 +5240,7 @@ button:disabled {
   }
 
   #facing-picker {
-    bottom: calc(174px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(194px + env(safe-area-inset-bottom, 0px));
     width: min(220px, 86vw);
   }
 
@@ -5168,7 +5250,7 @@ button:disabled {
   }
 
   .menu-box {
-    bottom: calc(174px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(194px + env(safe-area-inset-bottom, 0px));
     width: min(280px, 92vw);
     max-height: 46dvh;
     overflow-y: auto;
@@ -5538,7 +5620,7 @@ button:disabled {
   }
 
   #fusion-preview-pill {
-    bottom: calc(184px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(198px + env(safe-area-inset-bottom, 0px));
     padding: 7px 12px;
   }
   #fusion-preview-pill strong,
@@ -5552,7 +5634,7 @@ button:disabled {
   }
 
   #combos-popover {
-    bottom: calc(178px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(196px + env(safe-area-inset-bottom, 0px));
     max-height: 40dvh;
     padding: 8px 10px;
   }
@@ -5601,39 +5683,62 @@ button:disabled {
   }
 
   .story-cutin-box {
-    padding: 12px 13px;
-    gap: 9px;
+    width: calc(100vw - 16px);
+    padding: 10px 12px;
+    gap: 7px;
+  }
+
+  .story-cutin-box.fft-dlg-hero {
+    left: 8px;
+    right: 8px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .story-cutin-box.fft-dlg-enemy {
+    left: 8px;
+    right: 8px;
+    top: calc(114px + env(safe-area-inset-top, 0px));
   }
 
   .story-cutin-header,
   .story-cutin-box h2,
   .story-cutin-title {
-    font-size: 12px;
-    padding: 5px 16px;
+    font-size: 11px;
+    padding: 4px 14px;
   }
 
   .story-cutin-body {
-    flex-direction: column;
-    text-align: center;
+    flex-direction: row;
+    text-align: left;
     gap: 10px;
-    padding: 10px;
+    padding: 8px 10px;
+  }
+
+  .story-cutin-box.fft-dlg-enemy .story-cutin-body {
+    flex-direction: row-reverse;
+    text-align: right;
   }
 
   .story-cutin-copy,
   .story-cutin-text-col {
-    text-align: center;
+    text-align: left;
+  }
+
+  .story-cutin-box.fft-dlg-enemy .story-cutin-copy,
+  .story-cutin-box.fft-dlg-enemy .story-cutin-text-col {
+    text-align: right;
   }
 
   .story-cutin-box .portrait-medallion {
-    width: 64px;
-    height: 64px;
+    width: 56px;
+    height: 56px;
   }
 
   .story-line,
   .story-quote,
   .story-cutin-body p {
-    font-size: 12.5px;
-    line-height: 1.44;
+    font-size: 12px;
+    line-height: 1.4;
   }
 
   .draft-hero-btn {
@@ -5947,9 +6052,9 @@ button:disabled {
 
   #hand-cards .spire-card {
     flex: 0 0 auto;
-    width: 92px;
-    min-height: 76px;
-    padding: 4px 5px;
+    width: 106px;
+    min-height: 88px;
+    padding: 5px 6px;
   }
 
   .spire-card:hover:not(:disabled) {
@@ -5998,13 +6103,13 @@ button:disabled {
 
   /* Compact Landscape Overlays */
   #action-banner {
-    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
     padding: 4px 9px;
     font-size: 10.5px;
   }
 
   #facing-picker {
-    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
     padding: 6px 9px;
     width: 184px;
   }
@@ -6016,7 +6121,7 @@ button:disabled {
   }
 
   .menu-box {
-    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
     max-height: 55dvh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
@@ -6320,7 +6425,7 @@ button:disabled {
   }
 
   #fusion-preview-pill {
-    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
     padding: 5px 11px;
   }
   #fusion-preview-pill strong,
@@ -6334,7 +6439,7 @@ button:disabled {
   }
 
   #combos-popover {
-    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(126px + env(safe-area-inset-bottom, 0px));
     max-height: 52dvh;
     padding: 7px 9px;
   }
@@ -6370,8 +6475,21 @@ button:disabled {
   }
 
   .story-cutin-box {
-    padding: 10px 14px;
-    gap: 8px;
+    width: min(460px, 78vw);
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .story-cutin-box.fft-dlg-hero {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: clamp(10px, 6vw, 60px);
+    right: auto;
+  }
+
+  .story-cutin-box.fft-dlg-enemy {
+    top: calc(46px + env(safe-area-inset-top, 0px));
+    right: clamp(10px, 6vw, 60px);
+    left: auto;
   }
 
   .story-cutin-body {
@@ -6399,10 +6517,10 @@ button:disabled {
   .unit-name { font-size: 14px; }
   .unit-job { font-size: 11.5px; }
   .bar-row { font-size: 11px; grid-template-columns: 26px 1fr 48px; }
-  .spire-card { width: 124px; min-height: 122px; padding: 7px 8px; }
-  .card-name { font-size: 12px; }
-  .card-glyph { font-size: 12px; }
-  .card-desc { font-size: 10.5px; }
+  .spire-card { width: 154px; min-height: 174px; padding: 9px 10px; }
+  .card-name { font-size: 13px; }
+  .card-glyph { font-size: 12.5px; }
+  .card-desc { font-size: 11.5px; }
   #combat-log { width: 324px; font-size: 12px; top: 90px; }
   .hub-box { max-width: 880px; padding: 22px 26px; }
   .run-box, .party-box { width: min(940px, 94vw); }
@@ -6432,11 +6550,11 @@ button:disabled {
   .energy-orb { width: 44px; height: 44px; font-size: 18px; }
   .energy-orb small { font-size: 11px; }
   .pile-badge { font-size: 12.5px; }
-  .spire-card { width: 156px; min-height: 154px; padding: 10px 11px; }
-  .card-name { font-size: 14.5px; }
-  .card-glyph { font-size: 14px; margin-right: 4px; }
-  .card-type { font-size: 10.5px; }
-  .card-desc { font-size: 12.5px; line-height: 1.32; }
+  .spire-card { width: 184px; min-height: 204px; padding: 12px 13px; }
+  .card-name { font-size: 16px; }
+  .card-glyph { font-size: 15px; margin-right: 4px; }
+  .card-type { font-size: 11px; }
+  .card-desc { font-size: 13.5px; line-height: 1.34; }
   .card-stars { font-size: 12px; }
   .card-cost { min-width: 22px; height: 22px; font-size: 13px; }
   .shift-btn { font-size: 11px; padding: 2px 0; }
@@ -6519,10 +6637,10 @@ button:disabled {
   .save-transfer-row { padding: 12px 15px; gap: 10px; }
   .save-transfer-row button { font-size: 13.5px; padding: 8px 15px; }
   .trait-pill { font-size: 12px; padding: 3px 8px; }
-  #fusion-preview-pill { bottom: calc(224px + env(safe-area-inset-bottom, 0px)); max-width: min(580px, 84vw); padding: 12px 22px; }
+  #fusion-preview-pill { bottom: calc(286px + env(safe-area-inset-bottom, 0px)); max-width: min(580px, 84vw); padding: 12px 22px; }
   #fusion-preview-pill strong, #fusion-preview-pill .fp-title { font-size: 17px; }
   #fusion-preview-pill span, #fusion-preview-pill p, #fusion-preview-pill .fp-desc { font-size: 14px; }
-  #combos-popover { bottom: calc(220px + env(safe-area-inset-bottom, 0px)); max-width: 540px; width: min(540px, 84vw); padding: 15px 18px; }
+  #combos-popover { bottom: calc(284px + env(safe-area-inset-bottom, 0px)); max-width: 540px; width: min(540px, 84vw); padding: 15px 18px; }
   #combos-popover .combos-head, #combos-popover .menu-title, #combos-popover h3 { font-size: 15px; }
   .combo-recipe-row { padding: 9px 12px; font-size: 13.5px; }
   .combo-recipe-row strong, .combo-recipe-row .combo-result { font-size: 14.5px; }
@@ -6574,6 +6692,7 @@ button:disabled {
   #banter-toast,
   #story-cutin-overlay,
   .story-cutin-box,
+  .story-advance-arrow,
   .boss-phase-banner,
   .lh-hearth-glow,
   .lh-aurora-glow,
