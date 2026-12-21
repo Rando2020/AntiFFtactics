@@ -3295,6 +3295,141 @@ button:disabled {
   flex-shrink: 0;
 }
 
+/* ==========================================================================
+   Sprint 39 — Longhouse Hearth Shrine Permanent Oathstone Meta-Upgrades
+   ========================================================================== */
+.shrine-upgrades-section {
+  margin: 10px 0 4px;
+  padding: 12px 13px;
+  border-radius: 6px;
+  text-align: left;
+  background: linear-gradient(180deg, rgba(246, 234, 204, 0.96) 0%, rgba(231, 211, 168, 0.96) 100%);
+  border: 2px solid #8c6232;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 236, 0.78),
+    inset 0 0 0 2px rgba(140, 98, 50, 0.22),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #24160c;
+}
+
+.shrine-upgrades-section h3,
+.shrine-upgrades-section .shrine-upgrades-head,
+.shrine-upgrades-section .panel-label {
+  margin: 0 0 9px;
+  padding-bottom: 5px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #6b1d24;
+  border-bottom: 1.5px solid rgba(140, 98, 50, 0.35);
+}
+
+.shrine-upgrade-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 9px;
+}
+
+.shrine-upgrade-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(252, 245, 228, 0.98) 0%, rgba(239, 224, 190, 0.98) 100%);
+  border: 1.5px solid #9c7442;
+  color: #24160c;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 242, 0.8),
+    0 3px 8px rgba(36, 22, 12, 0.18);
+  transition: transform 0.18s var(--spring-snappy), border-color 0.16s ease, box-shadow 0.18s ease;
+}
+
+.shrine-upgrade-card:hover {
+  border-color: #c8943a;
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 242, 0.88),
+    0 0 14px rgba(214, 168, 72, 0.45),
+    0 5px 12px rgba(36, 22, 12, 0.22);
+}
+
+.shrine-upgrade-card.owned {
+  background: linear-gradient(180deg, #fff5d9 0%, #f1d696 100%);
+  border: 2px solid #8f2628;
+  box-shadow:
+    inset 0 0 0 1px rgba(214, 168, 72, 0.65),
+    0 0 14px rgba(143, 38, 40, 0.26),
+    0 4px 10px rgba(36, 22, 12, 0.22);
+}
+
+.shrine-upgrade-card strong,
+.shrine-upgrade-card h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #24160c;
+  letter-spacing: 0.3px;
+}
+
+.shrine-upgrade-card p,
+.shrine-upgrade-card span {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.38;
+  color: #4f351e;
+}
+
+.shrine-upgrade-icon {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: rgba(120, 82, 42, 0.12);
+  border: 1px solid rgba(140, 98, 50, 0.42);
+  padding: 3px;
+  filter: drop-shadow(0 2px 4px rgba(18, 10, 4, 0.42));
+  image-rendering: auto;
+}
+
+.shrine-upgrade-card .wax-seal-stamp {
+  width: 30px;
+  height: 30px;
+}
+
+.shrine-upgrade-card button {
+  width: 100%;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  background: url('./assets/ui/btn_primary.png') center / 100% 100% no-repeat;
+  background-color: #7c2426;
+  border: 1.5px solid #c99746;
+  color: #fff6de;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 3px 8px rgba(36, 18, 8, 0.32);
+}
+
+.shrine-upgrade-card button:hover:not(:disabled) {
+  filter: brightness(1.08);
+  border-color: #ffe082;
+  box-shadow: 0 0 12px rgba(214, 162, 62, 0.55), 0 4px 10px rgba(36, 18, 8, 0.4);
+}
+
+.shrine-upgrade-card button:disabled {
+  background: url('./assets/ui/btn_disabled.png') center / 100% 100% no-repeat;
+  background-color: #cfc1a3;
+  border-color: #9e8a6c;
+  color: #6a553c;
+  text-shadow: none;
+  opacity: 0.76;
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -5248,6 +5383,20 @@ button:disabled {
     padding: 1px 4px;
   }
 
+  .shrine-upgrades-section {
+    padding: 9px 10px;
+  }
+
+  .shrine-upgrade-grid {
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .shrine-upgrade-icon {
+    width: 34px;
+    height: 34px;
+  }
+
   .draft-hero-btn {
     min-height: 38px;
   }
@@ -5970,6 +6119,16 @@ button:disabled {
   .run-recap-stat .recap-val {
     font-size: 15px;
   }
+
+  .shrine-upgrade-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 7px;
+  }
+
+  .shrine-upgrade-icon {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 /* 1080p Full-HD Polish */
@@ -6116,6 +6275,13 @@ button:disabled {
   .controls-grid { gap: 9px; }
   .controls-grid > div, .controls-grid .control-item { padding: 8px 11px; font-size: 13.5px; }
   .controls-grid kbd, .controls-grid b { font-size: 12px; padding: 3px 8px; }
+  .shrine-upgrades-section { padding: 16px 18px; }
+  .shrine-upgrades-section h3, .shrine-upgrades-section .shrine-upgrades-head, .shrine-upgrades-section .panel-label { font-size: 16px; }
+  .shrine-upgrade-card { padding: 13px 15px; }
+  .shrine-upgrade-card strong, .shrine-upgrade-card h4 { font-size: 15.5px; }
+  .shrine-upgrade-card p, .shrine-upgrade-card span { font-size: 13.5px; }
+  .shrine-upgrade-icon { width: 52px; height: 52px; }
+  .shrine-upgrade-card button { font-size: 13.5px; padding: 8px 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

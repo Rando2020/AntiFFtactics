@@ -380,21 +380,60 @@
     };
   }
 
+  const SHRINE_UPGRADES = [
+    {
+      id: 'packmuleHarness',
+      name: 'Packmule Harness',
+      cost: 35,
+      icon: 'partyBag',
+      desc: 'Permanently expands Shared Party Bag from 6 → 8 slots.',
+    },
+    {
+      id: 'hearthProvisions',
+      name: 'Hearth Provisions',
+      cost: 30,
+      icon: 'hearthDraught',
+      desc: 'Start every climb with +1 Hearth Draught & +1 Rimeflask in your Party Bag.',
+    },
+    {
+      id: 'crystalLuck',
+      name: 'Rimeglass Diviner',
+      cost: 45,
+      icon: 'rimeglassLens',
+      desc: '+18% Rarity Luck on every crystallized enemy (more Rare, Epic & Legendary beams!).',
+    },
+    {
+      id: 'warbandCredit',
+      name: 'Warband Treasury',
+      cost: 40,
+      icon: 'hacksilver',
+      desc: 'Start every climb with +60 Hacksilver (Ag) & +25 starting Renown (RN) per hero.',
+    },
+    {
+      id: 'thirdEnergy',
+      name: 'Solstice Kindling',
+      cost: 65,
+      icon: 'stormhorn',
+      desc: 'Start every Mount Varde climb at 3 Energy right from Floor 1.',
+    },
+  ];
+
   function loadMeta() {
     try {
       const raw = localStorage.getItem(META_KEY);
-      if (!raw) return defaultMeta();
+      if (!raw) return { ...defaultMeta(), shrineUpgrades: {} };
       const parsed = JSON.parse(raw);
       return {
         ...defaultMeta(),
         ...parsed,
         quadrantCounts: { ...defaultMeta().quadrantCounts, ...(parsed.quadrantCounts || {}) },
         heroPassiveTiers: { ...defaultMeta().heroPassiveTiers, ...(parsed.heroPassiveTiers || {}) },
+        shrineUpgrades: parsed.shrineUpgrades && typeof parsed.shrineUpgrades === 'object' ? { ...parsed.shrineUpgrades } : {},
         unlockedJobs: Array.isArray(parsed.unlockedJobs) ? parsed.unlockedJobs : defaultMeta().unlockedJobs,
         runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
       };
     } catch {
-      return defaultMeta();
+      return { ...defaultMeta(), shrineUpgrades: {} };
     }
   }
 
@@ -438,6 +477,7 @@
     DAILY_MUTATORS,
     HERO_PASSIVES,
     PASSIVE_TIER_COSTS,
+    SHRINE_UPGRADES,
     RUN_RELICS,
     loadMeta,
     saveMeta,

@@ -571,8 +571,12 @@
     return Object.values(campaign.bag || {}).reduce((sum, q) => sum + Math.max(0, Number(q) || 0), 0);
   }
 
+  function hasShrineUpgrade(id) {
+    return !!(meta && meta.shrineUpgrades && meta.shrineUpgrades[id]);
+  }
+
   function getBagCapacity() {
-    return hasRelic('aetherBattery') || hasRelic('skaldHorn') || meta.bagExpanded ? 8 : 6;
+    return hasShrineUpgrade('packmuleHarness') || hasRelic('aetherBattery') || hasRelic('skaldHorn') || meta.bagExpanded ? 8 : 6;
   }
 
   function getJobCrestPath(jobId) {
@@ -1962,7 +1966,8 @@
         if (u.koTimer <= 0) {
           u.crystallized = true;
           const isHeroOrBoss = u.team === 'player' || !!u.boss || !!u.isBoss || u.job === 'duskknight';
-          const roll = rand();
+          const luckBonus = hasShrineUpgrade('crystalLuck') ? 0.18 : 0;
+          const roll = Math.max(0, rand() - luckBonus);
           const rarity = isHeroOrBoss
             ? 'legendary'
             : roll < 0.12
@@ -5834,8 +5839,17 @@
     const ascension = isDaily ? 1 : Number(opts.ascension || 0);
 
     const prevCampaign = campaign;
-    campaign = createDefaultCampaign({ seed, isDaily, mutator, ascension, baseEnergy: 2, isRun: true });
+    const startEnergy = hasShrineUpgrade('thirdEnergy') ? 3 : 2;
+    campaign = createDefaultCampaign({ seed, isDaily, mutator, ascension, baseEnergy: startEnergy, isRun: true });
     carryHubHeroLoadouts(prevCampaign, campaign);
+    if (hasShrineUpgrade('hearthProvisions')) {
+      campaign.bag.hearthDraught = (campaign.bag.hearthDraught || 0) + 1;
+      campaign.bag.rimeflask = (campaign.bag.rimeflask || 0) + 1;
+    }
+    if (hasShrineUpgrade('warbandCredit')) {
+      campaign.gil += 60;
+      campaign.roster.forEach((h) => (h.jp += 25));
+    }
     campaign.runActive = true;
     campaign.runNode = 0;
     campaign.openingBoonPicked = false;
@@ -6926,6 +6940,55 @@
         renderHeroShrineModal();
       });
     });
+
+    // Longhouse Hearth Permanent Oathstone Meta-Upgrades
+    if (Array.isArray(MetaSystem.SHRINE_UPGRADES)) {
+      let upgSec = document.getElementById('shrine-upgrades-section');
+      if (!upgSec && dom.shrineHeroGrid.parentNode) {
+        upgSec = document.createElement('div');
+        upgSec.id = 'shrine-upgrades-section';
+        upgSec.className = 'shrine-upgrades-section';
+        dom.shrineHeroGrid.insertAdjacentElement('afterend', upgSec);
+      }
+      if (upgSec) {
+        upgSec.innerHTML = `
+          <h3>◈ LONGHOUSE HEARTH UPGRADES (PERMANENT)</h3>
+          <div class="shrine-upgrade-grid">
+            ${MetaSystem.SHRINE_UPGRADES.map((up) => {
+              const owned = hasShrineUpgrade(up.id);
+              const canBuy = !owned && shards >= up.cost;
+              return `
+                <div class="shrine-upgrade-card ${owned ? 'owned' : ''}">
+                  <img class="shrine-upgrade-icon" src="./assets/icons/${up.icon}.png" alt="${escapeHtml(up.name)}" />
+                  <div class="shrine-upgrade-body">
+                    <strong>${escapeHtml(up.name)}</strong>
+                    <p>${escapeHtml(up.desc)}</p>
+                  </div>
+                  ${
+                    owned
+                      ? '<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="Purchased" />'
+                      : `<button class="primary-btn" data-shrine-meta="${up.id}" ${canBuy ? '' : 'disabled'}>UNLOCK (${up.cost} ◈)</button>`
+                  }
+                </div>`;
+            }).join('')}
+          </div>`;
+
+        upgSec.querySelectorAll('button[data-shrine-meta]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const up = MetaSystem.SHRINE_UPGRADES.find((x) => x.id === btn.dataset.shrineMeta);
+            if (!up || hasShrineUpgrade(up.id) || (meta.aetherShards || 0) < up.cost) return;
+            meta.aetherShards -= up.cost;
+            if (!meta.shrineUpgrades) meta.shrineUpgrades = {};
+            meta.shrineUpgrades[up.id] = true;
+            if (up.id === 'packmuleHarness') meta.bagExpanded = true;
+            MetaSystem.saveMeta(meta);
+            SFX.victory();
+            refreshHubUI();
+            renderHeroShrineModal();
+          });
+        });
+      }
+    }
   }
 
   // ---------- War Room (Party, Jobs, Decks, Status, Bag) ----------
