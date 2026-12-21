@@ -418,14 +418,32 @@
     },
   ];
 
+  const BRANCH_DEEDS = {
+    rimebinder: { stat: 'iceCasts', goal: 6, label: 'Cast 6 Ice spells' },
+    pyresmith: { stat: 'fireCasts', goal: 6, label: 'Cast 6 Fire spells' },
+    tempestskald: { stat: 'boltCasts', goal: 6, label: 'Cast 6 Lightning spells' },
+    deadeye: { stat: 'highGroundHits', goal: 5, label: 'Land 5 High-Ground hits' },
+    galewarden: { stat: 'aoeHits', goal: 5, label: 'Land 5 AoE attacks' },
+    beastwarden: { stat: 'crystalsClaimed', goal: 3, label: 'Claim 3 Rimeglass Crystals' },
+    shieldbearer: { stat: 'blockGained', goal: 40, label: 'Gain 40 total Block' },
+    rimebreaker: { stat: 'kos', goal: 4, label: 'Score 4 Enemy KOs' },
+    oathwarden: { stat: 'meleeHits', goal: 6, label: 'Land 6 Melee strikes' },
+    sunwarden: { stat: 'holyCasts', goal: 4, label: 'Cast 4 Radiant/Holy spells' },
+    meadskald: { stat: 'bagUsed', goal: 3, label: 'Use 3 Party Bag items' },
+    spiritcaller: { stat: 'healCasts', goal: 5, label: 'Cast 5 Healing spells' },
+  };
+
   function loadMeta() {
     try {
       const raw = localStorage.getItem(META_KEY);
-      if (!raw) return { ...defaultMeta(), shrineUpgrades: {} };
+      if (!raw) return { ...defaultMeta(), shrineUpgrades: {}, sandboxMode: true, deedStats: {}, unlockedBranches: {} };
       const parsed = JSON.parse(raw);
       return {
         ...defaultMeta(),
         ...parsed,
+        sandboxMode: parsed.sandboxMode !== undefined ? !!parsed.sandboxMode : true,
+        deedStats: parsed.deedStats && typeof parsed.deedStats === 'object' ? { ...parsed.deedStats } : {},
+        unlockedBranches: parsed.unlockedBranches && typeof parsed.unlockedBranches === 'object' ? { ...parsed.unlockedBranches } : {},
         quadrantCounts: { ...defaultMeta().quadrantCounts, ...(parsed.quadrantCounts || {}) },
         heroPassiveTiers: { ...defaultMeta().heroPassiveTiers, ...(parsed.heroPassiveTiers || {}) },
         shrineUpgrades: parsed.shrineUpgrades && typeof parsed.shrineUpgrades === 'object' ? { ...parsed.shrineUpgrades } : {},
@@ -433,7 +451,7 @@
         runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
       };
     } catch {
-      return { ...defaultMeta(), shrineUpgrades: {} };
+      return { ...defaultMeta(), shrineUpgrades: {}, sandboxMode: true, deedStats: {}, unlockedBranches: {} };
     }
   }
 
@@ -478,6 +496,7 @@
     HERO_PASSIVES,
     PASSIVE_TIER_COSTS,
     SHRINE_UPGRADES,
+    BRANCH_DEEDS,
     RUN_RELICS,
     loadMeta,
     saveMeta,

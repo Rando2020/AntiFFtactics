@@ -256,6 +256,7 @@
     btnStartTutorial: document.getElementById('btn-start-tutorial'),
     hubTutBadge: document.getElementById('hub-tut-badge'),
     btnOpenFxlab: document.getElementById('btn-open-fxlab'),
+    btnSandboxToggle: document.getElementById('btn-sandbox-toggle'),
     tutorialBanner: document.getElementById('tutorial-banner'),
     tutStepBadge: document.getElementById('tut-step-badge'),
     tutStepTitle: document.getElementById('tut-step-title'),
@@ -514,8 +515,43 @@
 
   function isJobUnlocked(jobId) {
     const j = JOBS[jobId];
-    if (!j || !j.unlockReq) return true;
+    if (!j) return false;
+    if (j.parentJob) {
+      if (meta.sandboxMode !== false) return true;
+      return !!(meta.unlockedBranches && meta.unlockedBranches[jobId]);
+    }
+    if (!j.unlockReq) return true;
     return meta.unlockedJobs.includes(jobId);
+  }
+
+  function showDeedUnlockToast(branchName, deedLabel) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const el = document.createElement('div');
+    el.className = 'deed-unlock-toast';
+    el.innerHTML = `<strong>✦ DEED UNLOCKED: ${escapeHtml(branchName)}!</strong><span>${escapeHtml(deedLabel)}</span>`;
+    document.body.appendChild(el);
+    setTimeout(() => {
+      if (el.parentNode) el.remove();
+    }, 3200);
+  }
+
+  function recordDeedProgress(stat, amt = 1) {
+    if (!stat || !amt || !MetaSystem.BRANCH_DEEDS) return;
+    if (!meta.deedStats) meta.deedStats = {};
+    if (!meta.unlockedBranches) meta.unlockedBranches = {};
+    meta.deedStats[stat] = (meta.deedStats[stat] || 0) + amt;
+    let changed = false;
+    for (const [bid, deed] of Object.entries(MetaSystem.BRANCH_DEEDS)) {
+      if (deed.stat === stat && !meta.unlockedBranches[bid] && meta.deedStats[stat] >= deed.goal) {
+        meta.unlockedBranches[bid] = true;
+        changed = true;
+        SFX.victory();
+        showDeedUnlockToast(JOBS[bid]?.name || bid, deed.label);
+        addLog(`✦ DEED UNLOCKED: ${JOBS[bid]?.name || bid} (${deed.label})!`, 'system');
+      }
+    }
+    MetaSystem.saveMeta(meta);
+    if (changed) refreshHubUI();
   }
 
   function recordCardQuadrants(unit) {
@@ -552,6 +588,7 @@
       return;
     }
     unit.block += amount;
+    if (unit.team === 'player') recordDeedProgress('blockGained', amount);
     if (heroHasPassive(unit, 'explorer') && unit.team === 'player') {
       unit.turnMoveLeft = (unit.turnMoveLeft || 0) + 1;
       if (unit.drawX !== undefined) spawnPopup(unit, '+1 STEP', '#7be0ff', -18);
@@ -741,6 +778,11 @@
 
   function refreshHubUI() {
     renderLonghouseSquad();
+    if (dom.btnSandboxToggle) {
+      const isSb = meta.sandboxMode !== false;
+      dom.btnSandboxToggle.textContent = isSb ? 'Mode: Sandbox' : 'Mode: Deeds';
+      dom.btnSandboxToggle.classList.toggle('deeds-active', !isSb);
+    }
     if (!dom.hubMetaBar) return;
     renderHubBark();
     const q = meta.quadrantCounts || {};
@@ -2969,6 +3011,7 @@
     // 5-Tier Rimeglass Crystal Pickup + 1-Slot Carried Oath Card
     if (prop.kind === 'crystal' && prop.crystalRarity) {
       prop.collected = true;
+      recordDeedProgress('crystalsClaimed', 1);
       if (state.undoSnap) state.undoSnap.valid = false;
       if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
       if (state.stats) state.stats.crystals = (state.stats.crystals || 0) + 1;
@@ -3921,6 +3964,7 @@
       }
     } else if (pending.kind === 'item') {
       unit.usedBagThisTurn = true;
+      if (unit.team === 'player') recordDeedProgress('bagUsed', 1);
       campaign.bag[pending.item.id] = Math.max(0, (campaign.bag[pending.item.id] || 0) - 1);
       state.cardsPlayedTurn++;
     } else if (pending.kind === 'skill') {
@@ -4037,6 +4081,14 @@
       return tileToScreen(ax, ay, getTile(ax, ay)?.height || 0);
     });
     vfx3d.spawnSpell(spec.vfx || 'slash', screenPts, unitScreen, castTier);
+    if (unit.team === 'player') {
+      if (spec.vfx === 'ice') recordDeedProgress('iceCasts', 1);
+      else if (spec.vfx === 'fire') recordDeedProgress('fireCasts', 1);
+      else if (spec.vfx === 'bolt') recordDeedProgress('boltCasts', 1);
+      else if (spec.vfx === 'holy') recordDeedProgress('holyCasts', 1);
+      else if (spec.type === 'heal') recordDeedProgress('healCasts', 1);
+      if ((spec.aoe || 0) >= 1 && spec.target === 'enemy') recordDeedProgress('aoeHits', 1);
+    }
     spawnVfx(spec.vfx, tx, ty, spec.aoe || 0);
     applySpellHazards(spec, aoeSet, unit);
     if (spec.id === 'glacierTomb') {
@@ -4377,6 +4429,10 @@
         if (unit.team === 'player' && tgt.team === 'enemy') {
           state.stats.dmgDealt += rawDmg;
           state.stats.maxHit = Math.max(state.stats.maxHit || 0, rawDmg);
+          if (spec.type === 'phys') recordDeedProgress('meleeHits', 1);
+          const aT = getTile(unit.x, unit.y);
+          const dT = getTile(tgt.x, tgt.y);
+          if (aT && dT && aT.height > dT.height) recordDeedProgress('highGroundHits', 1);
           totalJp += 15;
           totalExp += 20;
         }
@@ -4471,6 +4527,7 @@
           tgt.intent = null;
           if (tgt.team === 'enemy') {
             state.stats.kos++;
+            if (unit.team === 'player') recordDeedProgress('kos', 1);
             totalJp += 15;
             totalExp += 25;
             if (spec.energyOnKill && unit.team === 'player') {
@@ -5171,6 +5228,35 @@
     const leftTile = getTile(x - 1, y);
     if ((upTile && upTile.height > tile.height) || (leftTile && leftTile.height > tile.height)) {
       fillQuad(quad, sx, sy, 0.08, 'rgba(6, 10, 24, 0.10)');
+    }
+
+    // Smart Neighbor Autotiling Rim Details (Snowdrift cornice, Glacier icicle teeth, Water shoreline foam)
+    const nRight = getTile(x + 1, y);
+    const nDown = getTile(x, y + 1);
+    const hasFrontDrop = (nRight && nRight.height < tile.height) || (nDown && nDown.height < tile.height) || !nRight || !nDown;
+    if (tile.terrain === 'N' && ((nRight && nRight.terrain !== 'N') || (nDown && nDown.terrain !== 'N') || hasFrontDrop)) {
+      ctx.strokeStyle = 'rgba(235, 248, 255, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx - 23, sy + 1);
+      ctx.lineTo(sx, sy + 13);
+      ctx.lineTo(sx + 23, sy + 1);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    } else if ((tile.terrain === 'I' || tile.terrain === 'C') && hasFrontDrop) {
+      ctx.fillStyle = 'rgba(195, 244, 255, 0.72)';
+      for (let ic = -16; ic <= 16; ic += 8) {
+        const iy = sy + 13 - Math.abs(ic) * 0.5;
+        ctx.fillRect(Math.round(sx + ic), Math.round(iy), 2, 3 + ((x + y + ic) & 1));
+      }
+    } else if (tile.terrain === 'W' && ((nRight && nRight.terrain !== 'W') || (nDown && nDown.terrain !== 'W'))) {
+      ctx.strokeStyle = 'rgba(220, 246, 255, 0.42)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx - 21, sy + 0.5);
+      ctx.lineTo(sx, sy + 11.5);
+      ctx.lineTo(sx + 21, sy + 0.5);
+      ctx.stroke();
     }
 
     // Beat 3: Persistent Elemental Tile Decals (scorch fissures, frost-rime facets, static arcs, holy motes)
@@ -7370,8 +7456,11 @@
     const renderJobCard = (j) => {
       const unlocked = isJobUnlocked(j.id);
       const qTags = (j.quadrants || []).map((q) => qNameMap[q] || q.toUpperCase()).join(' × ');
+      const deed = j.parentJob && MetaSystem.BRANCH_DEEDS ? MetaSystem.BRANCH_DEEDS[j.id] : null;
       const reqStr =
-        !unlocked && j.unlockReq
+        !unlocked && deed
+          ? `Deed: ${Math.min(deed.goal, (meta.deedStats && meta.deedStats[deed.stat]) || 0)}/${deed.goal} (${deed.label})`
+          : !unlocked && j.unlockReq
           ? 'Lock: ' + Object.entries(j.unlockReq).map(([q, n]) => `${qCounts[q] || 0}/${n} ${qNameMap[q] || q}`).join(', ')
           : qTags;
       const mastered = !!(j.passive && (hero.unlockedPassives || []).includes(j.passive.id));
@@ -7476,14 +7565,51 @@
               <div class="skill-desc">${escapeHtml(c.desc)}</div>
               <div class="skill-desc" style="color:#ffd859;">Merge Path: ${escapeHtml(evo)}</div>
             </div>
-            ${
-              c.upgraded
-                ? '<span style="color:#7effaa;font-weight:700;font-size:11px;">MAX +</span>'
-                : `<button data-upg-idx="${idx}" ${hero.jp < 30 ? 'disabled' : ''}>Upgrade + (30 RN)</button>`
-            }
+            <div style="display:flex;gap:4px;align-items:center;">
+              ${
+                c.upgraded
+                  ? '<span style="color:#7effaa;font-weight:700;font-size:11px;">MAX +</span>'
+                  : `<button data-upg-idx="${idx}" ${hero.jp < 30 ? 'disabled' : ''}>Forge + (30 RN)</button>`
+              }
+              ${!inBattle ? `<button class="deck-qty-btn" data-rem-idx="${idx}" ${hero.deck.length <= 8 ? 'disabled' : ''} title="Remove from deck (Min 8)">−</button>` : ''}
+            </div>
           </div>`;
       })
       .join('');
+
+    // Available Class Card Pool for Per-Hero Deck Editor (Current Job + Parent Job + Sub-Job)
+    const poolIds = [
+      ...new Set([
+        ...(curJob.skills || []),
+        ...(curJob.starterDeck || []),
+        ...(curJob.parentJob && JOBS[curJob.parentJob] ? [...(JOBS[curJob.parentJob].skills || []), ...(JOBS[curJob.parentJob].starterDeck || [])] : []),
+        ...(curSubJob && JOBS[curSubJob] ? JOBS[curSubJob].skills || [] : []),
+      ]),
+    ].filter((cid) => !!CARDS[cid]);
+
+    const poolCardsHtml = !inBattle
+      ? poolIds
+          .map((cid) => {
+            const base = CARDS[cid];
+            const r1 = base.ranks[0];
+            const copies = hero.deck.filter((c) => c.cardId === cid).length;
+            const fuses = Array.isArray(FUSION_RECIPES) && FUSION_RECIPES.some((r) => r.pair[0] === cid || r.pair[1] === cid);
+            const canAdd = hero.deck.length < 12 && copies < 3;
+            return `
+              <div class="deck-pool-card">
+                <div class="deck-pool-head">
+                  <strong>${escapeHtml(r1.name)}</strong>
+                  <span class="skill-cost">${base.cost} EN • ${copies}/3</span>
+                </div>
+                <div class="skill-desc">${escapeHtml(r1.desc)}</div>
+                <div class="deck-pool-foot">
+                  ${fuses ? '<span class="deck-fuse-tag">✦ Fuses</span>' : '<span></span>'}
+                  <button class="deck-qty-btn" data-add-cid="${cid}" ${canAdd ? '' : 'disabled'}>+ Add</button>
+                </div>
+              </div>`;
+          })
+          .join('')
+      : '';
 
     dom.partyTabContent.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
@@ -7535,9 +7661,13 @@
         <h3>✦ ${escapeHtml(curJob.name)} Skill Tree &amp; Fusion Mastery (${hero.jp} RN)</h3>
         <div class="skill-tree-grid">${skillNodesHtml}</div>
       </div>
-      <div class="status-panel">
-        <h3>Character Deck (Switch Job resets base cards; Renown Passives &amp; Upgrades persist!)</h3>
+      <div class="status-panel deck-editor-wrap">
+        <div class="deck-rules-bar">
+          <span><b>Deck: ${hero.deck.length} / 12</b> • Min 8 • Max 3 copies/card</span>
+          ${!inBattle ? '<button id="btn-reset-deck" class="secondary-btn" style="padding:2px 8px;font-size:10px;">Reset Starter</button>' : ''}
+        </div>
         ${deckRows}
+        ${!inBattle ? `<h4 style="margin:10px 0 6px;">Available Class Card Pool</h4><div class="deck-pool-grid">${poolCardsHtml}</div>` : ''}
       </div>
     `;
 
@@ -7609,6 +7739,41 @@
             renderPartyModal();
           }
         });
+      });
+    }
+
+    dom.partyTabContent.querySelectorAll('button[data-rem-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.remIdx);
+        if (hero.deck.length <= 8 || idx < 0 || idx >= hero.deck.length) return;
+        hero.deck.splice(idx, 1);
+        SFX.cancel();
+        renderPartyModal();
+      });
+    });
+
+    dom.partyTabContent.querySelectorAll('button[data-add-cid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.addCid;
+        const copies = hero.deck.filter((c) => c.cardId === cid).length;
+        if (!CARDS[cid] || hero.deck.length >= 12 || copies >= 3) return;
+        hero.deck.push({
+          uid: `ed_${cid}_${Date.now().toString(36)}_${Math.floor(rand() * 999)}`,
+          cardId: cid,
+          rank: 1,
+          upgraded: false,
+        });
+        SFX.confirm();
+        renderPartyModal();
+      });
+    });
+
+    const resetDeckBtn = document.getElementById('btn-reset-deck');
+    if (resetDeckBtn && !inBattle) {
+      resetDeckBtn.addEventListener('click', () => {
+        hero.deck = makeDeckFromJob(hero.job);
+        SFX.cursor();
+        renderPartyModal();
       });
     }
 
@@ -8551,6 +8716,14 @@
   }
   if (dom.btnOpenFxlab) {
     dom.btnOpenFxlab.addEventListener('click', openFxLab);
+  }
+  if (dom.btnSandboxToggle) {
+    dom.btnSandboxToggle.addEventListener('click', () => {
+      meta.sandboxMode = meta.sandboxMode === false;
+      MetaSystem.saveMeta(meta);
+      SFX.cursor();
+      refreshHubUI();
+    });
   }
   if (dom.btnFxlabExit) {
     dom.btnFxlabExit.addEventListener('click', closeFxLab);

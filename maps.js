@@ -2314,6 +2314,70 @@
     return baseProps;
   }
 
+  function generateSmartTacticalMap(biome = 'alpine', rng = Math.random) {
+    const palettes = {
+      alpine: { base: 'N', high: 'S', accent: 'I', props: ['pineCluster', 'archway', 'lanternPost', 'boulder'] },
+      glacier: { base: 'I', high: 'C', accent: 'N', props: ['frozenWaterfall', 'runeMonolith', 'icepillar', 'crystal'] },
+      underpeak: { base: 'M', high: 'S', accent: 'C', props: ['hearthForge', 'runePortal', 'runeMonolith', 'torch'] },
+      ruins: { base: 'S', high: 'R', accent: 'G', props: ['archway', 'banner', 'totem', 'boulder'] },
+    };
+    const pal = palettes[biome] || palettes.alpine;
+    const grid = [];
+    for (let y = 0; y < 10; y++) {
+      const row = [];
+      for (let x = 0; x < 10; x++) {
+        const edgeDist = Math.min(x, y, 9 - x, 9 - y);
+        const h = edgeDist === 0 ? 2 : edgeDist === 1 && rng() < 0.65 ? 1 : edgeDist >= 3 && rng() < 0.25 ? 1 : 0;
+        const terrain = h >= 2 ? pal.high : rng() < 0.18 ? pal.accent : pal.base;
+        row.push({ terrain, height: h });
+      }
+      grid.push(row);
+    }
+    // Smooth terraced plateaus (max neighbor step <= 1 on central corridors)
+    for (let y = 1; y < 9; y++) {
+      for (let x = 1; x < 9; x++) {
+        const cur = grid[y][x];
+        const minN = Math.min(grid[y - 1][x].height, grid[y + 1][x].height, grid[y][x - 1].height, grid[y][x + 1].height);
+        if (cur.height - minN > 1) cur.height = minN + 1;
+      }
+    }
+    const playerSpawns = [{ x: 3, y: 8, ct: 70 }, { x: 4, y: 8, ct: 64 }, { x: 5, y: 8, ct: 58 }, { x: 6, y: 8, ct: 52 }];
+    const enemySpawns = [{ x: 3, y: 1 }, { x: 6, y: 1 }, { x: 4, y: 2 }, { x: 5, y: 2 }];
+    // BFS walkability guarantee from (4,8) to all spawns — carve gentle stone ramp if blocked
+    const visited = new Set(['4,8']);
+    const q = [{ x: 4, y: 8 }];
+    while (q.length) {
+      const cur = q.shift();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        if (nx < 0 || ny < 0 || nx >= 10 || ny >= 10) continue;
+        const k = `${nx},${ny}`;
+        if (visited.has(k)) continue;
+        const t = grid[ny][nx];
+        if (!TERRAIN_INFO[t.terrain]?.walkable) continue;
+        if (Math.abs(t.height - grid[cur.y][cur.x].height) > 2) continue;
+        visited.add(k);
+        q.push({ x: nx, y: ny });
+      }
+    }
+    for (const sp of [...playerSpawns, ...enemySpawns]) {
+      if (!visited.has(`${sp.x},${sp.y}`)) {
+        for (let y = Math.min(sp.y, 8); y <= Math.max(sp.y, 8); y++) {
+          grid[y][sp.x] = { terrain: pal.base, height: 1 };
+        }
+      }
+    }
+    // Perimeter-framed diorama props
+    const props = [
+      { x: 0, y: 0, kind: pal.props[0], solid: true, collected: false },
+      { x: 9, y: 0, kind: pal.props[0], solid: true, collected: false },
+      { x: 0, y: 5, kind: pal.props[1], solid: true, collected: false },
+      { x: 9, y: 5, kind: pal.props[2], solid: true, collected: false },
+    ];
+    return { grid, props, playerSpawns, enemySpawns };
+  }
+
   window.GameData = {
     TERRAIN_INFO,
     CARDS,
@@ -2335,5 +2399,6 @@
     computeHeroStats,
     createBattleUnitFromHero,
     generateProceduralProps,
+    generateSmartTacticalMap,
   };
 })();

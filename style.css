@@ -3707,6 +3707,197 @@ button:disabled {
   color: #1c1008;
 }
 
+/* ==========================================================================
+   Sprint 42 — Per-Hero Deck Editor, Deed Unlock Toast & Sandbox Toggle Pill
+   ========================================================================== */
+.deck-editor-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 5px;
+  background: rgba(244, 231, 200, 0.88);
+  border: 1.5px solid #9c7442;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 240, 0.72), 0 3px 8px rgba(36, 22, 12, 0.14);
+  color: #24160c;
+}
+
+.deck-rules-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: rgba(120, 82, 42, 0.14);
+  border: 1px solid rgba(140, 98, 50, 0.42);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  color: #3a1f0e;
+}
+
+.deck-pool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 7px;
+}
+
+.deck-pool-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(252, 245, 228, 0.98) 0%, rgba(239, 224, 190, 0.98) 100%);
+  border: 1.5px solid #9c7442;
+  color: #24160c;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 242, 0.8), 0 2px 6px rgba(36, 22, 12, 0.14);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.deck-pool-card:hover {
+  border-color: #c8943a;
+  box-shadow: 0 0 10px rgba(214, 168, 72, 0.36), 0 3px 8px rgba(36, 22, 12, 0.18);
+}
+
+.deck-pool-card strong {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  color: #24160c;
+}
+
+.deck-pool-card span,
+.deck-pool-card p {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #4f351e;
+}
+
+.deck-qty-btn {
+  min-width: 28px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 800;
+  background: url('./assets/ui/btn_primary.png') center / 100% 100% no-repeat;
+  background-color: #7c2426;
+  border: 1.5px solid #c99746;
+  color: #fff6de;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 2px 5px rgba(36, 18, 8, 0.28);
+}
+
+.deck-qty-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  border-color: #ffe082;
+}
+
+.deck-qty-btn:disabled {
+  background: url('./assets/ui/btn_disabled.png') center / 100% 100% no-repeat;
+  background-color: #cfc1a3;
+  border-color: #9e8a6c;
+  color: #6a553c;
+  text-shadow: none;
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.deck-fuse-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: #1a2d4c;
+  border: 1px solid #38bdf8;
+  color: #bae6fd;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+/* Golden Nordic Parchment Deed Unlock Toast */
+.deed-unlock-toast {
+  position: fixed;
+  top: calc(22px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(480px, 92vw);
+  padding: 10px 20px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #fff6da 0%, #edd395 100%);
+  border: 2px solid #c8943a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 245, 0.9),
+    inset 0 0 0 2px rgba(143, 38, 40, 0.22),
+    0 0 0 2px #2b1a0c,
+    0 0 26px rgba(255, 214, 84, 0.62),
+    0 10px 28px rgba(0, 0, 0, 0.75);
+  color: #24160c;
+  text-align: center;
+  pointer-events: none;
+  z-index: 48;
+  animation: banterToastIn 0.28s var(--spring-snappy) both;
+}
+
+.deed-unlock-toast strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  color: #7c2426;
+}
+
+.deed-unlock-toast span {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #4a2e16;
+  margin-top: 2px;
+}
+
+/* Compact Sandbox / Campaign Deeds Toggle Pill (Longhouse Hub Dock) */
+#btn-sandbox-toggle {
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  background: linear-gradient(180deg, #f6ebd1 0%, #e4cfa2 100%);
+  border: 1.5px solid #8c6232;
+  color: #24160c;
+  text-shadow: none;
+  box-shadow: inset 0 1px 0 rgba(255, 252, 240, 0.75), 0 2px 5px rgba(36, 22, 12, 0.2);
+}
+
+#btn-sandbox-toggle:hover:not(:disabled) {
+  border-color: #c8943a;
+  background: linear-gradient(180deg, #fff5dc 0%, #edd7a8 100%);
+  color: #1c1008;
+}
+
+#btn-sandbox-toggle.deeds-active,
+#btn-sandbox-toggle.active {
+  background: url('./assets/ui/btn_primary.png') center / 100% 100% no-repeat;
+  background-color: #7c2426;
+  border-color: #d4a64a;
+  color: #fff4d6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -5741,6 +5932,27 @@ button:disabled {
     line-height: 1.4;
   }
 
+  .deck-pool-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .deck-qty-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+
+  #btn-sandbox-toggle {
+    min-height: 30px;
+    font-size: 10px;
+  }
+
+  .deed-unlock-toast {
+    padding: 8px 14px;
+  }
+  .deed-unlock-toast strong { font-size: 12px; }
+  .deed-unlock-toast span { font-size: 10.5px; }
+
   .draft-hero-btn {
     min-height: 38px;
   }
@@ -6508,6 +6720,16 @@ button:disabled {
     font-size: 12px;
     line-height: 1.38;
   }
+
+  .deck-pool-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  #btn-sandbox-toggle {
+    font-size: 9.5px;
+    padding: 3px 8px;
+  }
 }
 
 /* 1080p Full-HD Polish */
@@ -6666,6 +6888,16 @@ button:disabled {
   .story-cutin-box .portrait-medallion { width: 104px; height: 104px; }
   .story-speaker, .story-cutin-copy strong { font-size: 18px; }
   .story-line, .story-quote, .story-cutin-body p { font-size: 17.5px; line-height: 1.56; }
+  .deck-editor-wrap { padding: 14px 16px; gap: 12px; }
+  .deck-rules-bar { font-size: 13.5px; padding: 8px 13px; }
+  .deck-pool-card { padding: 11px 13px; }
+  .deck-pool-card strong { font-size: 15px; }
+  .deck-pool-card span, .deck-pool-card p { font-size: 13px; }
+  .deck-qty-btn { font-size: 13.5px; padding: 5px 11px; }
+  .deed-unlock-toast { max-width: min(620px, 84vw); padding: 14px 28px; }
+  .deed-unlock-toast strong { font-size: 17px; }
+  .deed-unlock-toast span { font-size: 14px; }
+  #btn-sandbox-toggle { font-size: 13px; padding: 6px 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6693,6 +6925,7 @@ button:disabled {
   #story-cutin-overlay,
   .story-cutin-box,
   .story-advance-arrow,
+  .deed-unlock-toast,
   .boss-phase-banner,
   .lh-hearth-glow,
   .lh-aurora-glow,
