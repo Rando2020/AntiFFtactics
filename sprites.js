@@ -3908,6 +3908,42 @@
       back0: './assets/sprites/sheets/whitemage/back0.png',
       attack: './assets/sprites/sheets/whitemage/attack.png',
     },
+    blackmage: {
+      front0: './assets/sprites/sheets/blackmage/front0.png',
+      front1: './assets/sprites/sheets/blackmage/front1.png',
+      back0: './assets/sprites/sheets/blackmage/back0.png',
+      attack: './assets/sprites/sheets/blackmage/attack.png',
+    },
+    rimebinder: {
+      front0: './assets/sprites/sheets/blackmage/front0.png',
+      front1: './assets/sprites/sheets/blackmage/front1.png',
+      back0: './assets/sprites/sheets/blackmage/back0.png',
+      attack: './assets/sprites/sheets/blackmage/attack.png',
+    },
+    pyresmith: {
+      front0: './assets/sprites/sheets/blackmage/front0.png',
+      front1: './assets/sprites/sheets/blackmage/front1.png',
+      back0: './assets/sprites/sheets/blackmage/back0.png',
+      attack: './assets/sprites/sheets/blackmage/attack.png',
+    },
+    archer: {
+      front0: './assets/sprites/sheets/archer/front0.png',
+      front1: './assets/sprites/sheets/archer/front1.png',
+      back0: './assets/sprites/sheets/archer/back0.png',
+      attack: './assets/sprites/sheets/archer/attack.png',
+    },
+    deadeye: {
+      front0: './assets/sprites/sheets/archer/front0.png',
+      front1: './assets/sprites/sheets/archer/front1.png',
+      back0: './assets/sprites/sheets/archer/back0.png',
+      attack: './assets/sprites/sheets/archer/attack.png',
+    },
+    beastwarden: {
+      front0: './assets/sprites/sheets/archer/front0.png',
+      front1: './assets/sprites/sheets/archer/front1.png',
+      back0: './assets/sprites/sheets/archer/back0.png',
+      attack: './assets/sprites/sheets/archer/attack.png',
+    },
   };
   const customSpriteImages = {};
   const customSpriteBounds = {};
