@@ -37,14 +37,19 @@
           <button id="btn-rot-l" title="Rotate Camera Left (Q)">⟲ Q</button>
           <button id="btn-rot-r" title="Rotate Camera Right (E)">E ⟳</button>
           <button id="btn-zoom-reset" title="Reset Camera Zoom &amp; Pan (0)">🔍 100%</button>
-          <button id="btn-speed" title="Toggle Animation Speed">1x</button>
+          <button id="btn-tactical-view" title="Toggle Tactical Overhead View (T or hold Shift)">⊞ Tactical</button>
           <button id="btn-speed-toggle" title="Toggle Combat Speed (1× / 2×)">⚡ 1×</button>
           <button id="btn-intents" title="Toggle Enemy Intention Overlay (I)">Intents: ON</button>
           <button id="btn-party-hud" title="Inspect Unit Status, Decks & Bag (P)">Status / Deck</button>
-          <button id="btn-sfx" title="Toggle Sound Effects">SFX: ON</button>
-          <button id="btn-music" title="Toggle Battle Theme">BGM: OFF</button>
-          <button id="btn-help" title="Controls & Tactical Guide">?</button>
-          <button id="btn-return-title" title="Return to Longhouse Hub / Title">⌂ Title</button>
+          <div class="toolbar-more-wrap">
+            <button id="btn-toolbar-more" title="Audio, Guide &amp; Title">⚙</button>
+            <div id="toolbar-more-menu" class="fft-panel toolbar-more-menu hidden">
+              <button id="btn-sfx" title="Toggle Sound Effects">SFX: ON</button>
+              <button id="btn-music" title="Toggle Battle Theme">BGM: OFF</button>
+              <button id="btn-help" title="Controls & Tactical Guide">?</button>
+              <button id="btn-return-title" title="Return to Longhouse Hub / Title">⌂ Title</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -67,6 +72,19 @@
 
     <!-- Pre-Battle Story Banter Toast -->
     <div id="banter-toast" class="fft-panel hidden" title="Click to dismiss"></div>
+
+    <!-- Tactical Overhead & Turbo Badges -->
+    <div id="tactical-view-badge" class="fft-panel tactical-view-badge hidden">⊞ TACTICAL VIEW — PRESS T OR RELEASE SHIFT</div>
+    <div id="turbo-badge" class="fft-panel turbo-badge hidden">⏩ TURBO 2.5×</div>
+
+    <!-- Ceremonial FFT Battle-Start Objective Banner -->
+    <div id="objective-banner" class="objective-banner hidden" title="Click to continue">
+      <div class="obj-ribbon">
+        <div id="obj-stage-label" class="obj-eyebrow">TIER I • LOWBRIDGE CROSSING</div>
+        <div id="obj-title" class="obj-title">CONDITIONS FOR VICTORY</div>
+        <div id="obj-desc" class="obj-desc">DEFEAT ALL ENEMIES</div>
+      </div>
+    </div>
 
     <!-- FX Studio / VFX Lab Dock -->
     <div id="fx-lab-panel" class="fft-panel hidden">
@@ -165,7 +183,7 @@
 
     <!-- Bag Submenu (during battle) -->
     <div id="sub-menu" class="fft-panel menu-box hidden">
-      <div class="menu-title" id="sub-menu-title">INVENTORY BAG (1 EN)</div>
+      <div class="menu-title" id="sub-menu-title">INVENTORY BAG (0 EN • 1/TURN)</div>
       <div id="sub-menu-list"></div>
       <button class="cmd-btn back-btn" id="btn-sub-back">Back (Esc)</button>
     </div>
@@ -186,6 +204,10 @@
         <button class="face-btn" data-dir="2" title="Face Down-Right">↘</button>
       </div>
       <div class="facing-hint">Guard your back from +35% backstabs!</div>
+      <div class="facing-actions">
+        <button id="btn-facing-confirm" class="primary-btn">Keep Facing (Space)</button>
+        <button id="btn-facing-cancel" class="secondary-btn">Back (Esc)</button>
+      </div>
     </div>
 
     <!-- Bottom-Right: Hovered Tile / Target Forecast Card -->
@@ -230,7 +252,7 @@
     </div>
 
     <!-- Outpost Hub / Living Interactive Longhouse Overlay -->
-    <div id="title-overlay" class="modal-backdrop">
+    <div id="title-overlay" class="modal-backdrop hub-collapsed">
       <div id="longhouse-stage" class="longhouse-stage">
         <div class="lh-hearth-glow" aria-hidden="true"></div>
         <div class="lh-aurora-glow" aria-hidden="true"></div>
@@ -258,6 +280,17 @@
         </button>
 
         <div id="longhouse-squad" class="lh-squad"></div>
+      </div>
+
+      <div class="lh-title-crest">
+        <div class="crest">✦ ⚔ ASHWOOD CAMP ⚔ ✦</div>
+        <h1>CAIRNBOUND</h1>
+        <p class="subtitle">Alpine Tactical Roguelike Deckbuilder • Ascend Mount Varde</p>
+      </div>
+
+      <div id="hub-quick-bar" class="fft-panel hub-quick-bar">
+        <button id="btn-quick-embark" class="primary-btn hub-quick-embark">✦ Ascend Mount Varde</button>
+        <button id="btn-hub-drawer-toggle" class="secondary-btn hub-drawer-toggle">☰ Camp Menu ▲</button>
       </div>
 
       <div class="fft-panel title-box hub-box">
@@ -369,6 +402,7 @@
       <div class="fft-panel draft-box">
         <div class="crest">✦ SPOILS OF BATTLE ✦</div>
         <h2>CLAIM BATTLE SPOILS</h2>
+        <div id="draft-recap-strip" class="draft-recap-strip hidden"></div>
         <div id="draft-shard-banner" class="shard-banner hidden"></div>
         <p class="party-note">Learn new skill cards in the Job Tree (RN) — claim Consumables, Run Gear, or Forge Upgrades here!</p>
         <div id="draft-hero-row" class="draft-hero-row"></div>
@@ -444,7 +478,7 @@
         <div class="party-header">
           <div>
             <h2 style="color:#d946ff;">📖 TRAIL COMPENDIUM &amp; CLIMB LOG</h2>
-            <div class="party-note">Master Elemental Combos, Knockback Physics, and 14 Run Relics for +5◈ Mastery Oathstones!</div>
+            <div class="party-note">Master Elemental Combos, Knockback Physics, and 24 Run Relics for +5◈ Mastery Oathstones!</div>
           </div>
           <button id="btn-close-compendium" class="secondary-btn">Close (Esc)</button>
         </div>

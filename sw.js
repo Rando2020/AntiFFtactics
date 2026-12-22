@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v4-solstice';
+const CACHE_NAME = 'cairnbound-v7-atlases-ivalice';
 
 const PRECACHE_URLS = [
   './',

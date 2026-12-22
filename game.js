@@ -186,6 +186,8 @@
     actionBannerText: document.getElementById('action-banner-text'),
     btnCancelMode: document.getElementById('btn-cancel-mode'),
     facingPicker: document.getElementById('facing-picker'),
+    btnFacingConfirm: document.getElementById('btn-facing-confirm'),
+    btnFacingCancel: document.getElementById('btn-facing-cancel'),
     forecastCard: document.getElementById('forecast-card'),
     tileInfoRow: document.getElementById('tile-info-row'),
     targetSection: document.getElementById('target-unit-section'),
@@ -213,6 +215,7 @@
     btnRunParty: document.getElementById('btn-run-party'),
     btnRunExit: document.getElementById('btn-run-exit'),
     draftOverlay: document.getElementById('draft-overlay'),
+    draftRecapStrip: document.getElementById('draft-recap-strip'),
     draftHeroRow: document.getElementById('draft-hero-row'),
     draftCardsRow: document.getElementById('draft-cards-row'),
     btnSkipDraft: document.getElementById('btn-skip-draft'),
@@ -229,12 +232,13 @@
     btnRotL: document.getElementById('btn-rot-l'),
     btnRotR: document.getElementById('btn-rot-r'),
     btnZoomReset: document.getElementById('btn-zoom-reset'),
-    btnSpeed: document.getElementById('btn-speed'),
     btnSpeedToggle: document.getElementById('btn-speed-toggle'),
     btnIntents: document.getElementById('btn-intents'),
     btnPartyHud: document.getElementById('btn-party-hud'),
     btnTitleParty: document.getElementById('btn-title-party'),
     btnStartRun: document.getElementById('btn-start-run'),
+    btnQuickEmbark: document.getElementById('btn-quick-embark'),
+    btnHubDrawerToggle: document.getElementById('btn-hub-drawer-toggle'),
     btnSfx: document.getElementById('btn-sfx'),
     btnMusic: document.getElementById('btn-music'),
     btnHelp: document.getElementById('btn-help'),
@@ -292,6 +296,15 @@
     compendiumOverlay: document.getElementById('compendium-overlay'),
     compendiumBody: document.getElementById('compendium-body'),
     btnCloseCompendium: document.getElementById('btn-close-compendium'),
+    btnTacticalView: document.getElementById('btn-tactical-view'),
+    tacticalViewBadge: document.getElementById('tactical-view-badge'),
+    turboBadge: document.getElementById('turbo-badge'),
+    objectiveBanner: document.getElementById('objective-banner'),
+    objStageLabel: document.getElementById('obj-stage-label'),
+    objTitle: document.getElementById('obj-title'),
+    objDesc: document.getElementById('obj-desc'),
+    btnToolbarMore: document.getElementById('btn-toolbar-more'),
+    toolbarMoreMenu: document.getElementById('toolbar-more-menu'),
   };
 
   let campaign = createDefaultCampaign();
@@ -315,7 +328,13 @@
     rotTargetAngle: 0,
     cam: { zoom: 1, minZoom: 0.75, maxZoom: 2.25, panX: 0, panY: 0 },
     cineZoom: 1,
-    speedMult: 1,
+    speedMult: (() => {
+      try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem('cairnbound_fastMode') === '1' ? 2 : 1;
+      } catch (_) {
+        return 1;
+      }
+    })(),
     fastMode: (() => {
       try {
         return typeof localStorage !== 'undefined' && localStorage.getItem('cairnbound_fastMode') === '1';
@@ -323,6 +342,10 @@
         return false;
       }
     })(),
+    endTurnArmed: false,
+    endTurnConfirmTimer: null,
+    selectedCardIndex: -1,
+    draftFixedRoll: null,
     undoSnap: null,
     showIntents: true,
     burnMode: false,
@@ -356,6 +379,11 @@
     dialogueSpeakerName: null,
     pendingRelicAfterDraft: false,
     lastShardBreakdown: [],
+    spotlightUnitId: null,
+    tacticalView: false,
+    tacticalHold: false,
+    tacticalLerp: 0,
+    turboHold: false,
   };
 
   // ---------- Coordinates & Helpers ----------
@@ -378,10 +406,33 @@
     };
   }
 
+  function isTacticalViewActive() {
+    return !!(state.tacticalView || state.tacticalHold);
+  }
+
+  function syncTacticalViewUI() {
+    const active = isTacticalViewActive();
+    if (dom.btnTacticalView) dom.btnTacticalView.classList.toggle('active', active);
+    if (dom.tacticalViewBadge) dom.tacticalViewBadge.classList.toggle('hidden', !active);
+  }
+
+  function setTurboHold(active) {
+    const next = !!active;
+    if (state.turboHold === next) return;
+    state.turboHold = next;
+    state.speedMult = next ? 2.5 : state.fastMode ? 2 : 1;
+    if (dom.turboBadge) dom.turboBadge.classList.toggle('hidden', !next);
+  }
+
   function tileToScreen(x, y, h = 0) {
     const { rx, ry } = toView(x, y);
+    const t = state.tacticalLerp || 0;
+    const effTileH = TILE_H * (1 + t * 0.34);
+    const effElevH = ELEV_H * (1 - t * 0.72);
+    const centerSum = GRID_N - 1;
+    const centerY = ORIGIN_Y + centerSum * (TILE_H / 2);
     const sx = ORIGIN_X + (rx - ry) * (TILE_W / 2);
-    const sy = ORIGIN_Y + (rx + ry) * (TILE_H / 2) - h * ELEV_H;
+    const sy = centerY + (rx + ry - centerSum) * (effTileH / 2) - h * effElevH;
     return { sx, sy };
   }
 
@@ -491,7 +542,11 @@
   }
 
   function sleep(ms) {
-    const effMs = state.fastMode ? Math.max(16, Math.round(ms * 0.45)) : Math.max(16, Math.round(ms / state.speedMult));
+    const effMs = state.turboHold
+      ? Math.max(12, Math.round(ms / 2.5))
+      : state.fastMode
+      ? Math.max(16, Math.round(ms * 0.45))
+      : Math.max(16, Math.round(ms / state.speedMult));
     return new Promise((res) => setTimeout(res, effMs));
   }
 
@@ -590,7 +645,10 @@
       return;
     }
     unit.block += amount;
-    if (unit.team === 'player') recordDeedProgress('blockGained', amount);
+    if (unit.team === 'player') {
+      recordDeedProgress('blockGained', amount);
+      if (SFX.shieldClang) SFX.shieldClang();
+    }
     if (heroHasPassive(unit, 'explorer') && unit.team === 'player') {
       unit.turnMoveLeft = (unit.turnMoveLeft || 0) + 1;
       if (unit.drawX !== undefined) spawnPopup(unit, '+1 STEP', '#7be0ff', -18);
@@ -809,14 +867,18 @@
       dom.dailyClimbMeta.textContent = `${daily.dateStr} • Mutator: ${daily.mutator.name} (${daily.mutator.desc})${done}`;
     }
     const saved = MetaSystem.loadActiveRun();
+    const hasSavedRun = !!(saved && saved.runActive);
     if (dom.btnResumeRun) {
-      if (saved && saved.runActive) {
+      if (hasSavedRun) {
         dom.btnResumeRun.classList.remove('hidden');
         const modeTag = saved.isDaily ? `Daily ${saved.seed}` : `Ascension ${saved.ascension || 0}`;
         dom.resumeRunMeta.textContent = `Node ${Math.min(RUN_NODES.length, (saved.runNode || 0) + 1)}/${RUN_NODES.length} • ${saved.gil} Hacksilver • ${modeTag} • ${saved.baseEnergy || 2} EN`;
       } else {
         dom.btnResumeRun.classList.add('hidden');
       }
+    }
+    if (dom.btnQuickEmbark) {
+      dom.btnQuickEmbark.textContent = hasSavedRun ? '↻ Resume Climb' : '✦ Ascend Mount Varde';
     }
   }
 
@@ -924,6 +986,7 @@
     }
     if (unit.freeShiftsLeft > 0) unit.freeShiftsLeft--;
     else unit.energy--;
+    resetEndTurnArm();
 
     const tmp = unit.hand[idx];
     unit.hand[idx] = unit.hand[targetIdx];
@@ -1593,11 +1656,26 @@
   const seenStoryStages = new Set();
   let skipAllStoryCutins = false;
 
-  function showStoryCutin(stageId, stageTitle = '') {
-    if (skipAllStoryCutins || seenStoryStages.has(stageId)) return;
-    if (typeof document === 'undefined' || !document.body) return;
+  function showStoryCutin(stageId, stageTitle = '', onDone = null) {
+    let doneCalled = false;
+    const invokeDone = () => {
+      if (doneCalled) return;
+      doneCalled = true;
+      if (typeof onDone === 'function') onDone();
+    };
+    if (skipAllStoryCutins || seenStoryStages.has(stageId)) {
+      invokeDone();
+      return;
+    }
+    if (typeof document === 'undefined' || !document.body) {
+      invokeDone();
+      return;
+    }
     const lines = STAGE_BANTER[stageId];
-    if (!Array.isArray(lines) || lines.length === 0) return;
+    if (!Array.isArray(lines) || lines.length === 0) {
+      invokeDone();
+      return;
+    }
     seenStoryStages.add(stageId);
 
     const existing = document.getElementById('story-cutin-overlay');
@@ -1624,6 +1702,7 @@
       state.dialogueSpeakerName = null;
       window.removeEventListener('keydown', onKey);
       if (overlay.parentNode) overlay.remove();
+      invokeDone();
     };
 
     const finishOrAdvance = () => {
@@ -1728,6 +1807,92 @@
     document.body.appendChild(overlay);
     renderStep();
     window.addEventListener('keydown', onKey);
+  }
+
+  let objectiveBannerTimer = null;
+  let objectiveBannerCleanup = null;
+
+  function showObjectiveBanner(stage, onDone = null) {
+    let doneCalled = false;
+    const invokeDone = () => {
+      if (doneCalled) return;
+      doneCalled = true;
+      if (typeof onDone === 'function') onDone();
+    };
+    if (objectiveBannerCleanup) {
+      objectiveBannerCleanup();
+      objectiveBannerCleanup = null;
+    }
+    if (!dom.objectiveBanner || !stage || state.isFxLab) {
+      invokeDone();
+      return;
+    }
+
+    const isSolsticeBoss =
+      stage.id === 'underpeakSolsticeHeart' ||
+      stage.id === 'astralSpire' ||
+      (!state.isTutorial && state.stageIndex === STAGES.length - 1);
+    const namedBoss = state.units.find((u) => u.team === 'enemy' && (u.boss || u.isBoss));
+
+    const stageLabel = state.isTutorial
+      ? 'TRAINING GROUNDS'
+      : stage.tier
+      ? `${stage.tier} · ${stage.title}`
+      : (state.isEliteBattle ? '★ ELITE · ' : '') + (stage.title || 'BATTLEFIELD');
+
+    const objDescText = stage.objective
+      ? stage.objective
+      : isSolsticeBoss
+      ? 'SLAY THE SOLSTICE SOVEREIGN'
+      : namedBoss
+      ? `DEFEAT ${String(namedBoss.name || 'THE WARDEN').toUpperCase()} & ALL FOES`
+      : state.isTutorial
+      ? 'DEFEAT BOTH TRAINING DUMMIES'
+      : 'DEFEAT ALL ENEMIES';
+
+    if (dom.objStageLabel) dom.objStageLabel.textContent = stageLabel;
+    if (dom.objTitle) dom.objTitle.textContent = 'CONDITIONS FOR VICTORY';
+    if (dom.objDesc) dom.objDesc.textContent = objDescText;
+
+    const dismiss = () => {
+      if (objectiveBannerTimer) {
+        clearTimeout(objectiveBannerTimer);
+        objectiveBannerTimer = null;
+      }
+      dom.objectiveBanner.classList.add('hidden');
+      dom.objectiveBanner.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKey, true);
+      objectiveBannerCleanup = null;
+      invokeDone();
+    };
+
+    const onClick = () => {
+      dismiss();
+    };
+
+    const onKey = (e) => {
+      if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        dismiss();
+      }
+    };
+
+    objectiveBannerCleanup = () => {
+      if (objectiveBannerTimer) {
+        clearTimeout(objectiveBannerTimer);
+        objectiveBannerTimer = null;
+      }
+      dom.objectiveBanner.classList.add('hidden');
+      dom.objectiveBanner.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKey, true);
+    };
+
+    dom.objectiveBanner.classList.remove('hidden');
+    if (SFX.turnStart) SFX.turnStart();
+    dom.objectiveBanner.addEventListener('click', onClick);
+    window.addEventListener('keydown', onKey, true);
+    objectiveBannerTimer = setTimeout(dismiss, 1450);
   }
 
   function showBanterToast(lines) {
@@ -1874,6 +2039,9 @@
       vfx3d.setWeather(wKind);
     }
     state.burnMode = false;
+    state.spotlightUnitId = null;
+    state.tacticalHold = false;
+    syncTacticalViewUI();
     state.activeUnit = null;
     state.turnCount = 0;
     state.mode = 'idle';
@@ -1914,17 +2082,20 @@
     }
 
     addLog(`${state.stage.title} — ${state.stage.subtitle}`, 'system');
+    if (state.isTutorial) updateTutorialBanner();
+    refreshEnemyIntents();
     const banter = !state.isTutorial && STAGE_BANTER[state.stage.id];
+    const beginBattleFlow = () => {
+      showObjectiveBanner(state.stage, () => advanceToNextTurn());
+    };
     if (banter) {
       banter.forEach((b) => addLog(`${b.speaker}: "${b.line}"`, b.team));
       showBanterToast(banter);
-      showStoryCutin(state.stage.id, state.stage.title);
+      showStoryCutin(state.stage.id, state.stage.title, beginBattleFlow);
     } else {
       hideBanterToast();
+      beginBattleFlow();
     }
-    if (state.isTutorial) updateTutorialBanner();
-    refreshEnemyIntents();
-    advanceToNextTurn();
   }
 
   function simulateTurnQueue(count = 7) {
@@ -1955,17 +2126,39 @@
     return order;
   }
 
+  function syncTurnQueueSpotlight() {
+    if (!dom.turnOrder) return;
+    const hoveredUnit = state.hoverTile ? getUnitAt(state.hoverTile.x, state.hoverTile.y, true) : null;
+    const hoveredId = hoveredUnit ? hoveredUnit.id : null;
+    dom.turnOrder.querySelectorAll('.turn-pip[data-unit-id]').forEach((pip) => {
+      pip.classList.toggle('spotlight', !!hoveredId && pip.dataset.unitId === hoveredId);
+    });
+  }
+
   function renderTurnQueue() {
     const order = simulateTurnQueue(7);
+    const hoveredUnit = state.hoverTile ? getUnitAt(state.hoverTile.x, state.hoverTile.y, true) : null;
+    const hoveredId = hoveredUnit ? hoveredUnit.id : null;
     dom.turnOrder.innerHTML = order
       .map(
         (u, idx) => `
-      <div class="turn-pip ${u.team} ${u.isFamiliar ? 'familiar' : ''} ${idx === 0 ? 'active' : ''}" title="${escapeHtml(u.name)} (${escapeHtml(u.jobTitle)})">
+      <div class="turn-pip ${u.team} ${u.isFamiliar ? 'familiar' : ''} ${idx === 0 ? 'active' : ''} ${hoveredId && u.id === hoveredId ? 'spotlight' : ''}" data-unit-id="${escapeHtml(u.id)}" data-pip-idx="${idx}" title="${escapeHtml(u.name)} (${escapeHtml(u.jobTitle)})">
         ${renderPortraitImg(u, u.job, '', u.name)}
         <span class="pip-idx">${idx === 0 ? '★' : idx + 1}</span>
       </div>`
       )
       .join('');
+    dom.turnOrder.querySelectorAll('.turn-pip[data-unit-id]').forEach((pip) => {
+      const uid = pip.dataset.unitId;
+      const idx = Number(pip.dataset.pipIdx) || 0;
+      pip.addEventListener('mouseenter', () => {
+        state.spotlightUnitId = uid;
+        if (SFX.hover) SFX.hover(idx);
+      });
+      pip.addEventListener('mouseleave', () => {
+        if (state.spotlightUnitId === uid) state.spotlightUnitId = null;
+      });
+    });
   }
 
   function checkBattleEnd() {
@@ -1984,6 +2177,10 @@
 
   function finishBattle(victory) {
     state.mode = 'ended';
+    state.spotlightUnitId = null;
+    state.tacticalHold = false;
+    setTurboHold(false);
+    syncTacticalViewUI();
     hideBattleControls();
 
     // Persist HP during Roguelike Run
@@ -2306,11 +2503,14 @@
       hideBattleControls();
       runFamiliarAI(next);
     } else if (next.team === 'player') {
+      resetEndTurnArm();
       openHandMode();
-      SFX.cursor();
+      if (SFX.turnStart) SFX.turnStart();
+      else SFX.cursor();
     } else {
       state.mode = 'ai';
       hideBattleControls();
+      if (SFX.enemyTurn) SFX.enemyTurn();
       runEnemyAI(next);
     }
   }
@@ -3168,10 +3368,30 @@
     dom.combosPopover.innerHTML = `<div class="menu-title">✦ ${escapeHtml(u.name)}'s Drag-to-Fuse Recipes</div>${rowsHtml}`;
   }
 
+  function resetEndTurnArm() {
+    if (state.endTurnConfirmTimer) {
+      clearTimeout(state.endTurnConfirmTimer);
+      state.endTurnConfirmTimer = null;
+    }
+    state.endTurnArmed = false;
+    if (dom.btnEndTurn) {
+      dom.btnEndTurn.classList.remove('end-confirm');
+    }
+  }
+
+  function hasPlayableCards(u) {
+    if (!u || !Array.isArray(u.hand)) return false;
+    return u.hand.some((inst) => {
+      const card = resolveCard(inst);
+      return !!(card && u.energy >= resolveEffectiveCardCost(u, card));
+    });
+  }
+
   function openHandMode() {
     const u = state.activeUnit;
     state.mode = 'hand';
     state.pendingAction = null;
+    state.selectedCardIndex = -1;
     state.moveTiles.clear();
     state.targetTiles.clear();
     state.aoeTiles.clear();
@@ -3249,19 +3469,47 @@
     dom.btnBagUse.innerHTML = `<img class="bag-btn-icon" src="./assets/icons/partyBag.png" alt="" />${u.usedBagThisTurn ? 'Bag (Used)' : `Bag (${bagCount}/${bagCap})`}`;
 
     const canShift = u.freeShiftsLeft > 0 || u.energy >= 1;
+    const hasPlayable = hasPlayableCards(u);
+    if (dom.btnEndTurn) {
+      if (!hasPlayable) {
+        if (state.endTurnArmed) resetEndTurnArm();
+        dom.btnEndTurn.classList.add('end-ready');
+        dom.btnEndTurn.classList.remove('end-confirm');
+        dom.btnEndTurn.textContent = 'End Turn ✓';
+      } else {
+        dom.btnEndTurn.classList.remove('end-ready');
+        if (!state.endTurnArmed) {
+          dom.btnEndTurn.classList.remove('end-confirm');
+          dom.btnEndTurn.textContent = 'Wait / End';
+        }
+      }
+    }
+
     const mergeCounts = {};
     u.hand.forEach((inst) => {
       if ((inst.rank || 1) < 3) {
         mergeCounts[inst.cardId] = (mergeCounts[inst.cardId] || 0) + 1;
       }
     });
+    const fuseReadySet = new Set();
+    if (getFusionResult && u.hand.length > 1) {
+      for (let i = 0; i < u.hand.length; i++) {
+        for (let j = 0; j < u.hand.length; j++) {
+          if (i !== j && getFusionResult(u.hand[i], u.hand[j])) {
+            fuseReadySet.add(i);
+            break;
+          }
+        }
+      }
+    }
 
     dom.handCards.innerHTML = u.hand
       .map((inst, idx) => {
         const card = resolveCard(inst);
         if (!card) return '';
         const effCost = resolveEffectiveCardCost(u, card);
-        const disabled = !state.burnMode && u.energy < effCost;
+        const unaffordable = u.energy < effCost;
+        const disabled = !state.burnMode && unaffordable;
         let animCls = '';
         let delayStyle = '';
         if (inst._justMerged) animCls = 'anim-fuse';
@@ -3273,13 +3521,16 @@
 
         const burnCls = state.burnMode ? 'burn-ready' : '';
         const mergeCls = card.rank < 3 && (mergeCounts[inst.cardId] || 0) >= 2 ? 'can-merge' : '';
+        const fuseCls = fuseReadySet.has(idx) ? 'can-fuse' : '';
+        const selectedCls = state.mode === 'target' && state.selectedCardIndex === idx ? 'is-selected' : '';
         return `
-          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" data-idx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
+          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls} ${fuseCls} ${selectedCls}" data-hidx="${idx}" data-idx="${idx}" data-cost="${effCost}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
             <span class="card-hotkey">${idx + 1}</span>
+            ${fuseReadySet.has(idx) ? '<span class="fuse-badge">✦ FUSE</span>' : ''}
             <div>
               <div class="card-top">
                 <span class="card-name"><span class="card-glyph">${getCardGlyph(card)}</span>${escapeHtml(card.displayName)}</span>
-                <span class="card-cost">${effCost}</span>
+                <span class="card-cost${unaffordable ? ' unaffordable' : ''}">${effCost}</span>
               </div>
               <div class="card-stars">${card.stars} <span class="card-type">${card.category}${card.aoe >= 2 ? ' • 3×3' : card.aoe === 1 ? ' • +' : ''}</span></div>
             </div>
@@ -3410,9 +3661,15 @@
                 _justMerged: true,
               };
               u.hand.splice(insertAt, 0, fusedCard);
+              resetEndTurnArm();
               if (state.stats) state.stats.fusions = (state.stats.fusions || 0) + 1;
               SFX.merge(fusedCard.rank);
               if (res.type === 'evolution' && SFX.playCrystalChime) SFX.playCrystalChime('rare');
+              const ft = getTile(u.x, u.y);
+              const fp = tileToScreen(u.x, u.y, ft ? ft.height : 0);
+              if (vfx3d.triggerShockwave) vfx3d.triggerShockwave(fp.sx, fp.sy, '#ffe066');
+              if (vfx3d.triggerVignette) vfx3d.triggerVignette('#ffe066', 0.28, 22);
+              if (vfx3d.spawnSpell) vfx3d.spawnSpell('relic', [fp], null, fusedCard.rank || 2);
               spawnPopup(u, `✦ EVOLVED: ${res.label.toUpperCase()}!`, '#8bf7ff', -16);
               addLog(`✦ ${u.name} fused ${res.label}!`, 'player');
               updateActiveCard();
@@ -3429,10 +3686,21 @@
         window.addEventListener('pointercancel', onUp);
       });
 
+      cardEl.addEventListener('mouseenter', () => {
+        if (SFX.hover) SFX.hover(Number(cardEl.dataset.hidx));
+      });
+
       cardEl.addEventListener('click', () => {
         if (dragSuppressClick) return;
         if (cardEl.dataset.disabled === '1') {
-          SFX.cancel();
+          if (SFX.denied) SFX.denied();
+          else SFX.cancel();
+          cardEl.classList.remove('denied-shake');
+          void cardEl.offsetWidth;
+          cardEl.classList.add('denied-shake');
+          setTimeout(() => cardEl.classList.remove('denied-shake'), 320);
+          const needEn = cardEl.dataset.cost || '?';
+          addLog(`Need ${needEn} EN — press B to Burn (+2 Move, +5 Block)`, 'system');
           return;
         }
         onCardClicked(Number(cardEl.dataset.hidx));
@@ -3465,6 +3733,7 @@
       }
       if (state.mode !== 'hand' || state.activeUnit !== u) return;
       invalidateUndoSnap();
+      resetEndTurnArm();
 
       u.hand.splice(handIdx, 1);
       inst.rank = 1;
@@ -3608,10 +3877,14 @@
     const u = state.activeUnit;
     state.mode = 'target';
     state.pendingAction = pending;
+    state.selectedCardIndex = pending && pending.kind === 'card' && typeof pending.handIdx === 'number' ? pending.handIdx : -1;
     const spec = getActionSpec(u, pending);
     state.moveTiles.clear();
     state.targetTiles = computeTargetTiles(u, spec);
     state.aoeTiles = computeAoeTiles(state.hoverTile.x, state.hoverTile.y, spec.aoe || 0);
+    dom.handCards.querySelectorAll('.spire-card').forEach((el) => {
+      el.classList.toggle('is-selected', Number(el.dataset.hidx) === state.selectedCardIndex);
+    });
     hideBattleControls();
     dom.actionBannerText.textContent = `${spec.name}: Click a target tile`;
     dom.actionBanner.classList.remove('hidden');
@@ -3650,6 +3923,8 @@
 
   function openFacingPicker() {
     if (state.mode !== 'hand' || state.cardAnimLock) return;
+    resetEndTurnArm();
+    state.selectedCardIndex = -1;
     state.mode = 'facing';
     state.moveTiles.clear();
     state.targetTiles.clear();
@@ -3897,6 +4172,8 @@
 
   async function executeAction(unit, pending, tx, ty) {
     invalidateUndoSnap();
+    resetEndTurnArm();
+    state.selectedCardIndex = -1;
     state.mode = 'animating';
     hideBattleControls();
     state.targetTiles.clear();
@@ -4547,8 +4824,19 @@
               campaign.bag[dropId] = (campaign.bag[dropId] || 0) + 1;
               addLog(`${tgt.name} dropped a ${ITEM_CATALOG[dropId].name}!`, 'system');
             }
+            if (SFX.enemyKill) SFX.enemyKill();
+            else SFX.ko();
+            const kt = getTile(tgt.x, tgt.y);
+            const kp = tileToScreen(tgt.x, tgt.y, kt ? kt.height : 0);
+            if (vfx3d.triggerHitStop) vfx3d.triggerHitStop(5);
+            state.shakeTimer = Math.max(state.shakeTimer, 11);
+            if (vfx3d.triggerVignette) vfx3d.triggerVignette('#ff5a36', 0.28, 18);
+            if (vfx3d.triggerShockwave) vfx3d.triggerShockwave(kp.sx, kp.sy, '#ffb86c');
+            if (vfx3d.spawnBouncingDebris) vfx3d.spawnBouncingDebris(kp.sx, kp.sy, '#ff7a59', 10);
+            spawnPopup(tgt, 'KO!', '#ffe45e', -20);
+          } else {
+            SFX.ko();
           }
-          SFX.ko();
           addLog(`${tgt.name} is KO'd!`, 'system');
         }
       } else {
@@ -4900,12 +5188,16 @@
 
     if (!isTargeting) {
       dom.forecastBox.classList.add('hidden');
+      dom.forecastBox.classList.remove('lethal');
+      dom.tgtHpPreview.classList.remove('lethal-preview');
       return;
     }
 
     const spec = getActionSpec(state.activeUnit, state.pendingAction);
     if ((hoveredUnit.ko && spec.type !== 'revive') || (!hoveredUnit.ko && spec.type === 'revive')) {
       dom.forecastBox.classList.add('hidden');
+      dom.forecastBox.classList.remove('lethal');
+      dom.tgtHpPreview.classList.remove('lethal-preview');
       return;
     }
 
@@ -4915,6 +5207,7 @@
     const mainRow = dom.forecastBox.querySelector('.forecast-main');
     mainRow.classList.toggle('heal', prev.isHeal);
 
+    let isLethal = false;
     if (prev.isBlock) {
       dom.fcLabel.textContent = 'BLOCK';
       dom.fcDmg.textContent = `+${prev.amount}`;
@@ -4931,10 +5224,13 @@
       dom.fcLabel.textContent = 'DMG';
       dom.fcDmg.textContent = `${prev.amount}`;
       const netHpDmg = Math.max(0, prev.amount - hoveredUnit.block);
+      isLethal = hoveredUnit.hp - netHpDmg <= 0;
       const remainPct = Math.max(0, ((hoveredUnit.hp - netHpDmg) / hoveredUnit.maxHp) * 100);
       dom.tgtHpFill.style.width = `${remainPct}%`;
       dom.tgtHpPreview.style.width = `${hpPct}%`;
     }
+    dom.forecastBox.classList.toggle('lethal', isLethal);
+    dom.tgtHpPreview.classList.toggle('lethal-preview', isLethal);
 
     dom.fcHit.textContent = `${prev.hit}% HIT`;
     dom.fcTags.classList.add('forecast-tags-row');
@@ -4954,7 +5250,9 @@
     const tInfo = TERRAIN_INFO[tile.terrain];
     const { sx, sy } = tileToScreen(x, y, tile.height);
     const quad = getTileQuad(x, y, tile.height);
-    const baseDepth = tile.height * ELEV_H + 13;
+    const tactLerp = state.tacticalLerp || 0;
+    const effElevH = ELEV_H * (1 - tactLerp * 0.72);
+    const baseDepth = Math.max(4, Math.round(tile.height * effElevH + (13 - tactLerp * 6)));
 
     // Front-most 2 cliff faces (edges with largest average screen Y)
     const edges = [
@@ -5006,9 +5304,9 @@
     drawCliffFace(leftEdge, tInfo.sideL);
     drawCliffFace(rightEdge, tInfo.sideR);
 
-    // Master Nordic HD-2D Isometric Tile Block PNG (when camera is settled; vector fallback during Q/E rotation & Water/Bridge)
+    // Master Nordic HD-2D Isometric Tile Block PNG (when camera is settled; vector fallback during Q/E rotation, Tactical View & Water/Bridge)
     let drewTilePng = false;
-    const isCameraSettled = Math.abs(state.rotAngle - state.rotTargetAngle) < 0.025;
+    const isCameraSettled = Math.abs(state.rotAngle - state.rotTargetAngle) < 0.025 && tactLerp < 0.04;
     if (isCameraSettled && tile.terrain !== 'W' && tile.terrain !== 'B' && window.Sprites && typeof window.Sprites.getTileSprite === 'function') {
       const v = (x * 31 + y * 17) & 3;
       let tileSpriteKey = null;
@@ -5373,6 +5671,24 @@
       }
     }
 
+    if (tactLerp > 0.15) {
+      const gridAlpha = Math.min(0.42, tactLerp * 0.42);
+      strokeQuad(quad, sx, sy, 0.01, `rgba(145, 225, 255, ${gridAlpha.toFixed(2)})`);
+      if (tile.height > 0) {
+        const labelAlpha = Math.min(0.95, (tactLerp - 0.15) / 0.55);
+        const hText = `H${tile.height}`;
+        ctx.save();
+        ctx.globalAlpha = labelAlpha;
+        ctx.font = 'bold 8px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(7, 11, 22, 0.85)';
+        ctx.fillRect(Math.round(sx - 8), Math.round(sy - 5), 16, 10);
+        ctx.fillStyle = tile.height >= 3 ? '#ffe46b' : '#9ef6ff';
+        ctx.fillText(hText, Math.round(sx), Math.round(sy + 3));
+        ctx.restore();
+      }
+    }
+
     if (state.activeUnit && state.activeUnit.x === x && state.activeUnit.y === y) {
       strokeQuad(quad, sx, sy, 0.08, '#ffe46b');
     }
@@ -5390,6 +5706,12 @@
     const { sx, sy } = tileToScreen(prop.x, prop.y, h);
     const sprite = (window.DioramaAssets && window.DioramaAssets.getDioramaProp(prop.kind)) || getPropSprite(prop.kind);
     if (!sprite) return;
+
+    const tactLerp = state.tacticalLerp || 0;
+    const isInteractiveProp = prop.kind === 'chest' || prop.kind === 'crystal';
+    const propAlpha = tactLerp > 0.02 ? (isInteractiveProp ? 1 - tactLerp * 0.2 : 1 - tactLerp * 0.68) : 1;
+    ctx.save();
+    if (propAlpha < 0.999) ctx.globalAlpha = propAlpha;
 
     const scale = sprite.pixelScale || 2;
     const w = sprite.width * scale;
@@ -5447,10 +5769,10 @@
         const ex = sx + Math.sin(phase * 0.45 + ei * 2) * 3.5;
         const ey = sy - 16 - phase * 0.85;
         ctx.fillStyle = phase < 9 ? '#ffe875' : '#ff7b33';
-        ctx.globalAlpha = Math.max(0.15, 1 - phase / 18);
+        ctx.globalAlpha = propAlpha * Math.max(0.15, 1 - phase / 18);
         ctx.fillRect(Math.round(ex), Math.round(ey), 2, 2);
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = propAlpha;
     } else if (prop.kind === 'icepillar' || prop.kind === 'frozenWaterfall' || prop.kind === 'crystal') {
       const glintCycle = (state.tick + prop.x * 19 + prop.y * 31) % 92;
       if (glintCycle < 14) {
@@ -5461,6 +5783,7 @@
         ctx.fillRect(gx, gy - 2, 1, 5);
       }
     }
+    ctx.restore();
   }
 
   function fillQuad(quad, cx, cy, inset, fill) {
@@ -5750,6 +6073,15 @@
       state.rotAngle += rotDiff * 0.2;
     }
 
+    // Smooth Instant Tactical Overhead View easing
+    const tacticalTarget = isTacticalViewActive() ? 1 : 0;
+    const tactDiff = tacticalTarget - (state.tacticalLerp || 0);
+    if (Math.abs(tactDiff) < 0.004) {
+      state.tacticalLerp = tacticalTarget;
+    } else {
+      state.tacticalLerp += tactDiff * 0.22;
+    }
+
     ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
     ctx.imageSmoothingEnabled = false;
 
@@ -5840,17 +6172,26 @@
     }
     const effZoom = state.cam.zoom * (state.cineZoom || 1);
 
+    let shakeX = 0;
+    let shakeY = 0;
+    if (state.shakeTimer > 0) {
+      const amp = Math.min(6, state.shakeTimer * 0.45);
+      shakeX = Math.round((Math.random() - 0.5) * 2 * amp);
+      shakeY = Math.round((Math.random() - 0.5) * 1.6 * amp);
+      state.shakeTimer--;
+    }
+
     ctx.save();
-    ctx.translate(CANVAS_W / 2 + state.cam.panX, CANVAS_H / 2 + state.cam.panY);
+    ctx.translate(CANVAS_W / 2 + state.cam.panX + shakeX, CANVAS_H / 2 + state.cam.panY + shakeY);
     ctx.scale(effZoom, effZoom);
     ctx.translate(-CANVAS_W / 2, -CANVAS_H / 2);
-    if (vfx3d.setCamera) vfx3d.setCamera({ ...state.cam, zoom: effZoom });
-    if (state.shakeTimer > 0) {
-      state.shakeTimer--;
-      ctx.translate(
-        Math.round((Math.random() - 0.5) * 5),
-        Math.round((Math.random() - 0.5) * 4)
-      );
+    if (vfx3d.setCamera) {
+      vfx3d.setCamera({
+        ...state.cam,
+        panX: state.cam.panX + shakeX,
+        panY: state.cam.panY + shakeY,
+        zoom: effZoom,
+      });
     }
 
     const drawList = [];
@@ -5911,6 +6252,56 @@
       const cellUnits = unitsByCell.get(tileKey(cell.x, cell.y));
       if (cellUnits) {
         for (const u of cellUnits) drawUnit(u);
+      }
+    }
+
+    // Bidirectional Turn-Order Timeline Spotlight Beacon
+    if (state.spotlightUnitId) {
+      const spotUnit = state.units.find((u) => u.id === state.spotlightUnitId && !u.ko && !u.crystallized);
+      if (spotUnit) {
+        const utile = getTile(Math.round(spotUnit.drawX), Math.round(spotUnit.drawY)) || getTile(spotUnit.x, spotUnit.y);
+        const uh = utile ? utile.height : 0;
+        const { sx, sy } = tileToScreen(spotUnit.drawX, spotUnit.drawY, uh);
+        const pulse = 0.5 + 0.5 * Math.sin(state.tick * 0.22);
+        const isAlly = spotUnit.team === 'player';
+        const ringColor = isAlly ? '#5ef2ff' : '#ffd859';
+        const colTop = isAlly ? 'rgba(94, 242, 255, 0)' : 'rgba(255, 216, 89, 0)';
+        const colBot = isAlly ? `rgba(94, 242, 255, ${(0.22 + pulse * 0.14).toFixed(2)})` : `rgba(255, 216, 89, ${(0.22 + pulse * 0.14).toFixed(2)})`;
+
+        ctx.save();
+        // Subtle vertical light column
+        const beamGrad = ctx.createLinearGradient(sx, sy - 64, sx, sy + 4);
+        beamGrad.addColorStop(0, colTop);
+        beamGrad.addColorStop(1, colBot);
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(Math.round(sx - 10), Math.round(sy - 64), 20, 68);
+
+        // Pulsing outer tactical beacon ring
+        const rx = 14 + pulse * 4;
+        const ry = 7 + pulse * 2;
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 1, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Crisp inner gold accent ring
+        ctx.strokeStyle = '#ffe46b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 1, 10, 5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Floating chevron pointer above unit
+        const chevY = Math.round(sy - 40 - pulse * 4);
+        ctx.fillStyle = ringColor;
+        ctx.beginPath();
+        ctx.moveTo(sx, chevY + 5);
+        ctx.lineTo(sx - 5, chevY);
+        ctx.lineTo(sx + 5, chevY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
     }
 
@@ -6129,7 +6520,7 @@
     MetaSystem.saveActiveRun(campaign);
     refreshHubUI();
     dom.titleOverlay.classList.add('hidden');
-    openRunMap();
+    dom.runOverlay.classList.add('hidden');
     openOpeningBoonModal();
   }
 
@@ -6140,14 +6531,17 @@
     state.rng = MetaSystem.createRng(campaign.seed || 'RESUME');
     state.shrineUpgradedNode = false;
     dom.titleOverlay.classList.add('hidden');
-    openRunMap();
     if (campaign.runNode === 0 && campaign.openingBoonPicked === false) {
+      dom.runOverlay.classList.add('hidden');
       openOpeningBoonModal();
+    } else {
+      openRunMap();
     }
   }
 
   function openOpeningBoonModal() {
     if (!dom.boonOverlay || !dom.boonChoicesRow) return;
+    dom.runOverlay.classList.add('hidden');
     SFX.relicUnlock();
     const boons = [
       {
@@ -6736,6 +7130,19 @@
 
   function openDraftModal(gilGain) {
     dom.draftOverlay.classList.remove('hidden');
+    if (dom.draftRecapStrip) {
+      const g = Number(gilGain) || 0;
+      const rn = state.stats?.jpEarned || 35;
+      const kos = state.stats?.kos || 0;
+      const peak = state.stats?.maxHit || 0;
+      dom.draftRecapStrip.innerHTML = `
+        <span class="recap-chip">+${g} Gil</span>
+        <span class="recap-chip">+${rn} RN</span>
+        <span class="recap-chip">${kos} KOs</span>
+        <span class="recap-chip">Peak Hit: ${peak}</span>
+      `;
+      dom.draftRecapStrip.classList.remove('hidden');
+    }
     if (dom.draftShardBanner && state.lastShardBreakdown?.length) {
       const total = state.lastShardBreakdown.reduce((s, p) => s + p.amt, 0);
       dom.draftShardBanner.innerHTML =
@@ -6745,19 +7152,18 @@
       dom.draftShardBanner.classList.remove('hidden');
     }
     state.draft.heroId = campaign.roster[0].id;
+    state.draftFixedRoll = rollFixedDraftSpoils();
     buildDraftChoices();
     renderDraftModal(gilGain);
   }
 
-  function buildDraftChoices() {
-    const hero = campaign.roster.find((h) => h.id === state.draft.heroId) || campaign.roster[0];
-
-    // Slot 1: Tactical Consumable (Shared Party Bag)
+  function rollFixedDraftSpoils() {
+    // Slot 1: Tactical Consumable (Shared Party Bag) — rolled once per victory
     const itemPool = ['hearthDraught', 'rimeflask', 'stormhorn', 'whetstoneOil', 'bombShard', 'phoenix'];
     const pickedItemId = itemPool[Math.floor(rand() * itemPool.length)];
     const itemSpec = ITEM_CATALOG[pickedItemId] || ITEM_CATALOG.hearthDraught;
 
-    // Slot 2: Run Equipment (prioritize standout Nordic Run Gear not yet equipped on hero)
+    // Slot 2: Run Equipment — rolled once per victory
     const standoutGear = ['wolfPeltCloak', 'runedFrostblade', 'rimeglassLens', 'hearthsteelBuckler'];
     const extraGear = ['mythrilBlade', 'wizardRod', 'hunterBow', 'masamune', 'chronosRod', 'mythrilPlate', 'battleBoots', 'hermesShoes'];
     const equippedIds = new Set(campaign.roster.flatMap((h) => Object.values(h.equip || {}).filter(Boolean)));
@@ -6766,9 +7172,23 @@
     const pickedGearId = gearPool[Math.floor(rand() * gearPool.length)] || 'wolfPeltCloak';
     const gearSpec = EQUIPMENT[pickedGearId];
 
-    // Slot 3: Warband Forge (upgrade an existing card to '+') OR Renown Cache (+55 RN)
+    return {
+      itemSpec,
+      gearSpec,
+      offerForgeRoll: rand() < 0.65,
+    };
+  }
+
+  function buildDraftChoices() {
+    const hero = campaign.roster.find((h) => h.id === state.draft.heroId) || campaign.roster[0];
+    if (!state.draftFixedRoll) {
+      state.draftFixedRoll = rollFixedDraftSpoils();
+    }
+    const { itemSpec, gearSpec, offerForgeRoll } = state.draftFixedRoll;
+
+    // Slot 3: Hero-specific Warband Forge (upgrade an existing card to '+') OR Renown Cache (+55 RN)
     const upgradableCard = hero.deck.find((c) => !c.upgraded);
-    const offerForge = !!upgradableCard && rand() < 0.65;
+    const offerForge = !!upgradableCard && offerForgeRoll;
 
     state.draft.choices = [
       { kind: 'bagItem', itemId: itemSpec.id, item: itemSpec },
@@ -7961,6 +8381,7 @@
       const spec = getActionSpec(state.activeUnit, state.pendingAction);
       state.aoeTiles = computeAoeTiles(x, y, spec.aoe || 0);
     }
+    syncTurnQueueSpotlight();
     updateForecastCard();
   }
 
@@ -7979,6 +8400,7 @@
           SFX.cancel();
           return;
         }
+        resetEndTurnArm();
         await executeMove(state.activeUnit, state.moveTiles.get(k));
         if (checkBattleEnd()) return;
         if (state.activeUnit && state.activeUnit.ko) {
@@ -8192,6 +8614,17 @@
   });
 
   window.addEventListener('keydown', (e) => {
+    const storyOverlay = document.getElementById('story-cutin-overlay');
+    if (storyOverlay && !storyOverlay.classList.contains('hidden')) return;
+    if (dom.objectiveBanner && !dom.objectiveBanner.classList.contains('hidden')) return;
+    if (
+      (dom.boonOverlay && !dom.boonOverlay.classList.contains('hidden')) ||
+      (dom.relicOverlay && !dom.relicOverlay.classList.contains('hidden')) ||
+      (dom.draftOverlay && !dom.draftOverlay.classList.contains('hidden')) ||
+      (dom.runOverlay && !dom.runOverlay.classList.contains('hidden'))
+    ) {
+      return;
+    }
     if (state.partyModal.open) {
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') closePartyModal();
       return;
@@ -8214,7 +8647,24 @@
     }
     if (!state.stage || state.mode === 'ended') return;
 
-    if (e.key === 'q' || e.key === 'Q') {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      if (!e.repeat) setTurboHold(true);
+      return;
+    }
+    if (e.key === 'Shift') {
+      if (!e.repeat && !state.tacticalHold) {
+        state.tacticalHold = true;
+        syncTacticalViewUI();
+      }
+      return;
+    }
+
+    if ((e.key === 't' || e.key === 'T') && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+      state.tacticalView = !state.tacticalView;
+      syncTacticalViewUI();
+      SFX.cursor();
+    } else if (e.key === 'q' || e.key === 'Q') {
       rotateCamera(-1);
     } else if (e.key === 'e' || e.key === 'E') {
       rotateCamera(1);
@@ -8239,7 +8689,10 @@
     } else if (e.key === 'Escape') {
       handleCancel();
     } else if (e.key === 'Enter' || e.key === ' ') {
-      if (state.mode === 'move' || state.mode === 'target') {
+      if (state.mode === 'facing' && state.activeUnit) {
+        e.preventDefault();
+        finishPlayerTurnWithFacing(state.activeUnit.facing);
+      } else if (state.mode === 'move' || state.mode === 'target') {
         e.preventDefault();
         handleTileConfirm(state.hoverTile.x, state.hoverTile.y);
       }
@@ -8265,6 +8718,25 @@
       const ny = Math.max(0, Math.min(GRID_N - 1, state.hoverTile.y + dy));
       handleTileHover(nx, ny);
       SFX.cursor();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift' && state.tacticalHold) {
+      state.tacticalHold = false;
+      syncTacticalViewUI();
+    } else if (e.key === 'Tab' && state.turboHold) {
+      setTurboHold(false);
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (state.tacticalHold) {
+      state.tacticalHold = false;
+      syncTacticalViewUI();
+    }
+    if (state.turboHold) {
+      setTurboHold(false);
     }
   });
 
@@ -8590,7 +9062,40 @@
   if (dom.btnUndoMove) {
     dom.btnUndoMove.addEventListener('click', performUndoMove);
   }
-  dom.btnEndTurn.addEventListener('click', openFacingPicker);
+  dom.btnEndTurn.addEventListener('click', () => {
+    if (state.mode !== 'hand' || state.cardAnimLock) return;
+    const u = state.activeUnit;
+    const hasPlayable = hasPlayableCards(u);
+    if (hasPlayable && !state.endTurnArmed) {
+      state.endTurnArmed = true;
+      dom.btnEndTurn.classList.add('end-confirm');
+      dom.btnEndTurn.textContent = `${u.energy} EN left — End?`;
+      SFX.cursor();
+      if (state.endTurnConfirmTimer) clearTimeout(state.endTurnConfirmTimer);
+      state.endTurnConfirmTimer = setTimeout(() => {
+        resetEndTurnArm();
+        if (state.mode === 'hand') renderHandDock();
+      }, 2500);
+      return;
+    }
+    resetEndTurnArm();
+    openFacingPicker();
+  });
+  if (dom.btnFacingConfirm) {
+    dom.btnFacingConfirm.addEventListener('click', () => {
+      if (state.mode === 'facing' && state.activeUnit) {
+        finishPlayerTurnWithFacing(state.activeUnit.facing);
+      }
+    });
+  }
+  if (dom.btnFacingCancel) {
+    dom.btnFacingCancel.addEventListener('click', () => {
+      if (state.mode === 'facing') {
+        SFX.cancel();
+        openHandMode();
+      }
+    });
+  }
   dom.btnSubBack.addEventListener('click', () => {
     SFX.cancel();
     dom.subMenu.classList.add('hidden');
@@ -8614,17 +9119,16 @@
     });
   }
   const syncSpeedToggleUI = () => {
+    state.speedMult = state.turboHold ? 2.5 : state.fastMode ? 2 : 1;
     if (dom.btnSpeedToggle) {
       dom.btnSpeedToggle.textContent = state.fastMode ? '⚡ 2×' : '⚡ 1×';
       dom.btnSpeedToggle.classList.toggle('active-fast', !!state.fastMode);
-    }
-    if (dom.btnSpeed) {
-      dom.btnSpeed.textContent = state.fastMode ? '2x' : `${state.speedMult}x`;
     }
   };
   if (dom.btnSpeedToggle) {
     dom.btnSpeedToggle.addEventListener('click', () => {
       state.fastMode = !state.fastMode;
+      state.speedMult = state.turboHold ? 2.5 : state.fastMode ? 2 : 1;
       try {
         if (typeof localStorage !== 'undefined') localStorage.setItem('cairnbound_fastMode', state.fastMode ? '1' : '0');
       } catch (_) {}
@@ -8633,12 +9137,35 @@
     });
   }
   syncSpeedToggleUI();
-  dom.btnSpeed.addEventListener('click', () => {
-    state.speedMult = state.speedMult === 1 ? 2 : 1;
-    state.fastMode = state.speedMult === 2;
-    syncSpeedToggleUI();
-    SFX.cursor();
-  });
+  if (dom.btnTacticalView) {
+    dom.btnTacticalView.addEventListener('click', () => {
+      state.tacticalView = !state.tacticalView;
+      syncTacticalViewUI();
+      SFX.cursor();
+    });
+  }
+  syncTacticalViewUI();
+  if (dom.btnToolbarMore && dom.toolbarMoreMenu) {
+    dom.btnToolbarMore.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dom.toolbarMoreMenu.classList.toggle('hidden');
+      SFX.cursor();
+    });
+    dom.toolbarMoreMenu.addEventListener('click', (e) => {
+      if (e.target.closest('button, [role="menuitem"]')) {
+        dom.toolbarMoreMenu.classList.add('hidden');
+      }
+    });
+    document.addEventListener('click', (e) => {
+      if (
+        !dom.toolbarMoreMenu.classList.contains('hidden') &&
+        !dom.toolbarMoreMenu.contains(e.target) &&
+        !dom.btnToolbarMore.contains(e.target)
+      ) {
+        dom.toolbarMoreMenu.classList.add('hidden');
+      }
+    });
+  }
   dom.btnIntents.addEventListener('click', () => {
     state.showIntents = !state.showIntents;
     dom.btnIntents.textContent = `Intents: ${state.showIntents ? 'ON' : 'OFF'}`;
@@ -8663,6 +9190,39 @@
     SFX.confirm();
     startNewRun({ isDaily: false, ascension: Number(dom.hubAscension?.value || 0) });
   });
+  if (dom.btnQuickEmbark) {
+    dom.btnQuickEmbark.addEventListener('click', () => {
+      if (dom.btnResumeRun && !dom.btnResumeRun.classList.contains('hidden')) {
+        dom.btnResumeRun.click();
+      } else if (dom.btnStartRun) {
+        dom.btnStartRun.click();
+      }
+    });
+  }
+  const syncHubDrawerToggle = () => {
+    if (!dom.btnHubDrawerToggle || !dom.titleOverlay) return;
+    const collapsed = dom.titleOverlay.classList.contains('hub-collapsed');
+    dom.btnHubDrawerToggle.textContent = collapsed ? '☰ Camp Menu ▲' : '✕ Hide Menu ▼';
+  };
+  if (dom.btnHubDrawerToggle && dom.titleOverlay) {
+    dom.btnHubDrawerToggle.addEventListener('click', () => {
+      dom.titleOverlay.classList.toggle('hub-collapsed');
+      syncHubDrawerToggle();
+      SFX.cursor();
+    });
+    syncHubDrawerToggle();
+  }
+  const longhouseStageEl = document.getElementById('longhouse-stage');
+  if (longhouseStageEl && dom.titleOverlay) {
+    longhouseStageEl.addEventListener('click', (e) => {
+      if (e.target.closest('.lh-hotspot, .lh-hero-standee, button')) return;
+      if (!dom.titleOverlay.classList.contains('hub-collapsed')) {
+        dom.titleOverlay.classList.add('hub-collapsed');
+        syncHubDrawerToggle();
+        SFX.cursor();
+      }
+    });
+  }
   if (dom.btnResumeRun) {
     dom.btnResumeRun.addEventListener('click', () => {
       SFX.confirm();
