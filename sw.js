@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v4-solstice';
+const CACHE_NAME = 'cairnbound-v6-ivalice-hud';
 
 const PRECACHE_URLS = [
   './',

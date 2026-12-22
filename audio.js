@@ -9,6 +9,7 @@
       this.musicEnabled = false;
       this.musicTimer = null;
       this.musicStep = 0;
+      this._lastHoverAt = 0;
     }
 
     ensureContext() {
@@ -272,6 +273,91 @@
         filterFreq: 2550,
         filterQ: 3.2,
         attack: 0.001,
+      });
+    }
+
+    hover(pitchIdx = 0) {
+      // Soft filtered parchment brush + gentle pitched wooden/rune tick (safe no-op if audio not unlocked)
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      if (this._lastHoverAt && now - this._lastHoverAt < 0.032) return;
+      this._lastHoverAt = now;
+
+      const idx = Math.max(0, Math.min(8, Number(pitchIdx) || 0));
+      const scale = Math.pow(1.045, idx);
+
+      this._noise({
+        dur: 0.038,
+        vol: 0.018,
+        filterType: 'bandpass',
+        filterFreq: 1600 * scale,
+        filterEndFreq: 2500 * scale,
+        filterQ: 2.2,
+        attack: 0.004,
+      });
+      this._voice({
+        freq: 740 * scale,
+        slideTo: 520 * scale,
+        dur: 0.038,
+        type: 'triangle',
+        vol: 0.024,
+        attack: 0.002,
+        filterType: 'bandpass',
+        filterFreq: 1150 * scale,
+        filterQ: 1.8,
+      });
+      this._voice({
+        freq: 1110 * scale,
+        dur: 0.042,
+        type: 'sine',
+        vol: 0.011,
+        delay: 0.003,
+        attack: 0.002,
+      });
+    }
+
+    denied() {
+      // Brief dull wooden/stone thud for unaffordable card clicks
+      if (this.muted) return;
+      this._voice({
+        freq: 168,
+        slideTo: 92,
+        dur: 0.075,
+        type: 'triangle',
+        vol: 0.068,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 480,
+        filterEndFreq: 210,
+        filterQ: 1.4,
+      });
+      this._voice({
+        freq: 96,
+        slideTo: 58,
+        dur: 0.065,
+        type: 'sine',
+        vol: 0.052,
+        attack: 0.002,
+      });
+      this._noise({
+        dur: 0.028,
+        vol: 0.036,
+        filterType: 'bandpass',
+        filterFreq: 560,
+        filterEndFreq: 280,
+        filterQ: 1.6,
+        attack: 0.001,
+      });
+      this._voice({
+        freq: 132,
+        slideTo: 78,
+        dur: 0.055,
+        type: 'triangle',
+        vol: 0.04,
+        delay: 0.055,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 360,
       });
     }
 
@@ -612,6 +698,59 @@
       this._bell(880, 0.2, 0.032, 0.12);
     }
 
+    shieldClang() {
+      // Crisp metallic buckler lock + warm hearth harmonic for block/shield gain
+      if (this.muted) return;
+      this._voice({
+        freq: 185,
+        slideTo: 86,
+        dur: 0.07,
+        type: 'sine',
+        vol: 0.065,
+        attack: 0.002,
+      });
+      this._noise({
+        dur: 0.036,
+        vol: 0.056,
+        filterType: 'bandpass',
+        filterFreq: 3400,
+        filterEndFreq: 2200,
+        filterQ: 2.8,
+        attack: 0.001,
+      });
+      // Buckler steel lock partials
+      this._voice({
+        freq: 980,
+        slideTo: 940,
+        dur: 0.11,
+        type: 'triangle',
+        vol: 0.042,
+        attack: 0.0015,
+        filterType: 'highpass',
+        filterFreq: 750,
+      });
+      this._voice({
+        freq: 1640,
+        dur: 0.095,
+        type: 'sine',
+        vol: 0.032,
+        delay: 0.004,
+        attack: 0.0015,
+      });
+      this._voice({
+        freq: 2480,
+        dur: 0.075,
+        type: 'sine',
+        vol: 0.022,
+        delay: 0.006,
+        attack: 0.0015,
+      });
+      // Warm hearth harmonic bloom
+      this._brass(293.66, 0.18, 0.042, 0.022, 0.92);
+      this._bell(587.33, 0.2, 0.034, 0.028);
+      this._bell(880.0, 0.18, 0.024, 0.052);
+    }
+
     // ─── Forge, Deck & Combo Progression ───
 
     merge(rank = 2) {
@@ -889,6 +1028,131 @@
         vol: 0.065,
         delay: 0.28,
         attack: 0.02,
+      });
+    }
+
+    enemyKill() {
+      // Punchy sub-drop + crystalline rimeglass shatter + rising fifth victory sting
+      if (this.muted) return;
+      this._voice({
+        freq: 128,
+        slideTo: 38,
+        dur: 0.24,
+        type: 'sine',
+        vol: 0.13,
+        attack: 0.002,
+      });
+      this._voice({
+        freq: 220,
+        slideTo: 64,
+        dur: 0.12,
+        type: 'triangle',
+        vol: 0.075,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 580,
+      });
+      // Crystalline rimeglass shatter
+      this._noise({
+        dur: 0.15,
+        vol: 0.072,
+        delay: 0.012,
+        filterType: 'highpass',
+        filterFreq: 3800,
+        filterEndFreq: 2100,
+        filterQ: 1.8,
+        attack: 0.002,
+      });
+      this._noise({
+        dur: 0.08,
+        vol: 0.055,
+        delay: 0.032,
+        filterType: 'bandpass',
+        filterFreq: 5200,
+        filterQ: 2.6,
+        attack: 0.001,
+      });
+      [1760.0, 2349.32, 3135.96].forEach((f, i) => {
+        this._bell(f, 0.16, 0.03, 0.018 + i * 0.022);
+      });
+      // Rising fifth victory sting (D5 -> A5 + D6 shimmer)
+      this._brass(587.33, 0.14, 0.058, 0.065, 1.2);
+      this._brass(880.0, 0.26, 0.068, 0.135, 1.3);
+      this._bell(1174.66, 0.28, 0.04, 0.148);
+      this._bell(1760.0, 0.24, 0.024, 0.18);
+    }
+
+    turnStart() {
+      // Crisp 2-note Nordic alpine horn + bright harmonic chime for player turn start
+      if (this.muted) return;
+      this._noise({
+        dur: 0.045,
+        vol: 0.02,
+        filterType: 'bandpass',
+        filterFreq: 1400,
+        filterEndFreq: 2400,
+        filterQ: 1.5,
+        attack: 0.006,
+      });
+      this._brass(293.66, 0.13, 0.052, 0, 1.05);
+      this._voice({
+        freq: 146.83,
+        dur: 0.15,
+        type: 'sine',
+        vol: 0.036,
+        attack: 0.01,
+      });
+      this._brass(440.0, 0.24, 0.064, 0.088, 1.2);
+      this._brass(587.33, 0.2, 0.032, 0.095, 1.15);
+      this._bell(880.0, 0.24, 0.038, 0.092);
+      this._bell(1174.66, 0.28, 0.026, 0.128);
+    }
+
+    enemyTurn() {
+      // Low frame-drum thump + muted dark brass swell for enemy turn start
+      if (this.muted) return;
+      this._voice({
+        freq: 104,
+        slideTo: 46,
+        dur: 0.2,
+        type: 'sine',
+        vol: 0.095,
+        attack: 0.003,
+      });
+      this._voice({
+        freq: 185,
+        slideTo: 78,
+        dur: 0.09,
+        type: 'triangle',
+        vol: 0.055,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 520,
+        filterEndFreq: 180,
+      });
+      this._noise({
+        dur: 0.042,
+        vol: 0.042,
+        filterType: 'bandpass',
+        filterFreq: 420,
+        filterQ: 1.2,
+        attack: 0.002,
+      });
+      // Muted dark brass swell (D3 + F3 minor dread + low A2->G2 drone)
+      this._brass(146.83, 0.28, 0.058, 0.045, 0.62);
+      this._brass(174.61, 0.26, 0.036, 0.065, 0.55);
+      this._voice({
+        freq: 110.0,
+        slideTo: 98.0,
+        dur: 0.34,
+        type: 'sawtooth',
+        vol: 0.034,
+        delay: 0.04,
+        attack: 0.065,
+        filterType: 'lowpass',
+        filterFreq: 260,
+        filterEndFreq: 420,
+        filterQ: 1.3,
       });
     }
 
