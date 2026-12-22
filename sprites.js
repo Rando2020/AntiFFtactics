@@ -4259,13 +4259,19 @@
 
   // Six rows: facing, approach, retreat, front attack, rear attack, reactions.
   const battleSheets = new Map();
-  const battleHeroes = { p_vance: 'knight', p_lyra: 'archer', p_mordecai: 'blackmage', p_elara: 'whitemage' };
-  const battleEnemies = new Set(['brigand', 'crossbow', 'ashwraith', 'rootfiend', 'darkmage', 'skeleton', 'duskknight']);
+  const battleHeroJobs = new Set([
+    'knight', 'archer', 'blackmage', 'whitemage',
+    'shieldbearer', 'deadeye', 'tempestskald', 'sunwarden',
+  ]);
+  const battleEnemies = new Set([
+    'brigand', 'crossbow', 'ashwraith', 'rootfiend',
+    'darkmage', 'skeleton', 'duskknight',
+  ]);
   const motion = new WeakMap();
 
   function battlePose(unit, direction, speed) {
     const job = unit.job;
-    if (unit.team === 'enemy' ? !battleEnemies.has(job) : battleHeroes[unit.heroId || unit.id] !== job) return null;
+    if (unit.team === 'enemy' ? !battleEnemies.has(job) : !battleHeroJobs.has(job)) return null;
     if (!battleSheets.has(job)) {
       const image = new Image();
       battleSheets.set(job, null);
