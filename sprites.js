@@ -4257,10 +4257,100 @@
     }
   }
 
+  // Six rows: facing, approach, retreat, front attack, rear attack, reactions.
+  const battleSheets = new Map();
+  const battleHeroes = { p_vance: 'knight', p_lyra: 'archer', p_mordecai: 'blackmage', p_elara: 'whitemage' };
+  const battleEnemies = new Set(['brigand', 'crossbow', 'ashwraith', 'rootfiend', 'darkmage', 'skeleton', 'duskknight']);
+  const motion = new WeakMap();
+
+  function battlePose(unit, direction, speed) {
+    const job = unit.job;
+    if (unit.team === 'enemy' ? !battleEnemies.has(job) : battleHeroes[unit.heroId || unit.id] !== job) return null;
+    if (!battleSheets.has(job)) {
+      const image = new Image();
+      battleSheets.set(job, null);
+      image.onload = () => battleSheets.set(job, image);
+      image.src = './assets/atlases/' + job + '.png';
+    }
+    if (!battleSheets.get(job)) return null;
+    const now = performance.now();
+    let state = motion.get(unit);
+    if (!state) {
+      state = { x: unit.drawX, y: unit.drawY, movingUntil: 0 };
+      motion.set(unit, state);
+    }
+    if (state.x !== unit.drawX || state.y !== unit.drawY) {
+      state.movingUntil = now + 65 / speed;
+      state.x = unit.drawX;
+      state.y = unit.drawY;
+    }
+    let action = 'idle';
+    if (unit.ko) action = 'down';
+    else if (unit.hitFlashFrames > 0) action = 'hurt';
+    else if (unit.pose === 'attack') action = 'attack';
+    else if (now < state.movingUntil) action = 'move';
+    if (state.action !== action) {
+      state.action = action;
+      state.start = now;
+    }
+    const elapsed = (now - state.start) * speed;
+    const rear = direction === 0 || direction === 3;
+    let frame = rear ? 3 : 0;
+    if (action === 'move') frame = (rear ? 12 : 6) + Math.floor(elapsed / 85) % 6;
+    if (action === 'attack') frame = (rear ? 24 : 18) + Math.min(5, Math.floor(elapsed / 65));
+    if (action === 'hurt') frame = elapsed < 80 ? 31 : 32;
+    if (action === 'down') frame = elapsed < 110 ? 33 : 34;
+    return { pose: 'atlas' + frame, flipX: direction === 1 || direction === 3 };
+  }
+
+  function battleFrame(job, frame, flipX) {
+    const image = battleSheets.get(job);
+    const cellW = image.width / 6;
+    const cellH = image.height / 6;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 104;
+    const context = canvas.getContext('2d');
+    const size = job === 'duskknight' ? 100 : 94;
+    if (flipX) {
+      context.translate(104, 0);
+      context.scale(-1, 1);
+    }
+    context.drawImage(image, frame % 6 * cellW, Math.floor(frame / 6) * cellH, cellW, cellH,
+      (104 - size) / 2, 100 - size, size, size);
+    canvas.pixelScale = 0.5;
+    // Sample the opaque body once per cached frame to align uneven sheet margins.
+    if (location.protocol === 'file:') {
+      canvas.footY = 96;
+      canvas.headY = 10;
+      return canvas;
+    }
+    const pixels = context.getImageData(0, 0, 104, 104).data;
+    let top = 104;
+    let bottom = 0;
+    for (let y = 0; y < 104; y++) {
+      let solid = 0;
+      for (let x = 0; x < 104; x++) {
+        if (pixels[(y * 104 + x) * 4 + 3] > 160) solid++;
+      }
+      if (solid >= 5) {
+        top = Math.min(top, y);
+        bottom = y + 1;
+      }
+    }
+    canvas.footY = bottom || 96;
+    canvas.headY = top === 104 ? 10 : top;
+    return canvas;
+  }
+
   function getSprite(job, pose, flipX) {
     const p = pose || 'front0';
     const key = `${job}:${p}:${flipX ? 1 : 0}`;
     if (spriteCache[key]) return spriteCache[key];
+    if (pose && pose.startsWith('atlas') && battleSheets.get(job)) {
+      const frame = battleFrame(job, Number(pose.slice(5)), flipX);
+      spriteCache[key] = frame;
+      return frame;
+    }
 
     const realPoseImg = customPoseImages[job] && customPoseImages[job][p];
     if (realPoseImg) {
@@ -4433,6 +4523,7 @@
   preloadCustomSprites();
 
   window.Sprites = {
+    battlePose,
     getSprite,
     getOutlinedSprite,
     getHitFlashSprite,
