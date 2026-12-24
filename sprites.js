@@ -3944,6 +3944,30 @@
       back0: './assets/sprites/sheets/archer/back0.png',
       attack: './assets/sprites/sheets/archer/attack.png',
     },
+    brigand: {
+      front0: './assets/sprites/sheets/brigand/front0.png',
+      front1: './assets/sprites/sheets/brigand/front1.png',
+      back0: './assets/sprites/sheets/brigand/back0.png',
+      attack: './assets/sprites/sheets/brigand/attack.png',
+    },
+    darkmage: {
+      front0: './assets/sprites/sheets/darkmage/front0.png',
+      front1: './assets/sprites/sheets/darkmage/front1.png',
+      back0: './assets/sprites/sheets/darkmage/back0.png',
+      attack: './assets/sprites/sheets/darkmage/attack.png',
+    },
+    skeleton: {
+      front0: './assets/sprites/sheets/skeleton/front0.png',
+      front1: './assets/sprites/sheets/skeleton/front1.png',
+      back0: './assets/sprites/sheets/skeleton/back0.png',
+      attack: './assets/sprites/sheets/skeleton/attack.png',
+    },
+    duskknight: {
+      front0: './assets/sprites/sheets/duskknight/front0.png',
+      front1: './assets/sprites/sheets/duskknight/front1.png',
+      back0: './assets/sprites/sheets/duskknight/back0.png',
+      attack: './assets/sprites/sheets/duskknight/attack.png',
+    },
   };
   const customSpriteImages = {};
   const customSpriteBounds = {};
