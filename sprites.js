@@ -4292,6 +4292,7 @@
     }
     let action = 'idle';
     if (unit.ko) action = 'down';
+    else if (unit.downed) action = 'downed';
     else if (unit.hitFlashFrames > 0) action = 'hurt';
     else if (unit.pose === 'attack') action = 'attack';
     else if (now < state.movingUntil) action = 'move';
@@ -4305,7 +4306,8 @@
     if (action === 'move') frame = (rear ? 12 : 6) + Math.floor(elapsed / 85) % 6;
     if (action === 'attack') frame = (rear ? 24 : 18) + Math.min(5, Math.floor(elapsed / 65));
     if (action === 'hurt') frame = elapsed < 80 ? 31 : 32;
-    if (action === 'down') frame = elapsed < 110 ? 33 : 34;
+    if (action === 'downed') frame = unit.hitFlashFrames > 0 ? 32 : 33;
+    if (action === 'down') frame = 34;
     return { pose: 'atlas' + frame, flipX: direction === 1 || direction === 3 };
   }
 

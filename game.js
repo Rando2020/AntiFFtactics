@@ -367,7 +367,14 @@
     shakeTimer: 0,
     stats: { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0, fusions: 0, crystals: 0, maxHit: 0 },
     tick: 0,
-    partyModal: { open: false, tab: 'status', selectedId: 'p_vance' },
+    partyModal: {
+      open: false,
+      tab: 'status',
+      selectedId: 'p_vance',
+      previewDir: 0,
+      equipSlot: 'weapon',
+      learnJobId: null,
+    },
     draft: { heroId: 'p_vance', choices: [] },
     shrineUpgradedNode: false,
     rng: Math.random,
@@ -689,7 +696,28 @@
       'knight', 'archer', 'blackmage', 'whitemage', 'ninja', 'samurai',
       'monk', 'squire', 'chemist', 'timemage', 'dragoon', 'cairncaller',
     ]);
-    return `./assets/icons/job_${valid.has(resolved) ? resolved : 'squire'}.png`;
+    return `./assets/ui/crests/${valid.has(resolved) ? resolved : 'squire'}.png`;
+  }
+
+  function getNodeMedallionPath(nodeOrChoice) {
+    const kind =
+      nodeOrChoice?.kind === 'branch'
+        ? nodeOrChoice.choices?.[0]?.kind || 'battle'
+        : nodeOrChoice?.kind;
+    switch (kind) {
+      case 'boss':
+        return './assets/ui/nodes/node_boss.png';
+      case 'elite':
+        return './assets/ui/nodes/node_elite.png';
+      case 'shrine':
+        return './assets/ui/nodes/node_shrine.png';
+      case 'event':
+        return './assets/ui/nodes/node_mystery.png';
+      case 'shop':
+        return './assets/ui/nodes/node_camp.png';
+      default:
+        return './assets/ui/nodes/node_battle.png';
+    }
   }
 
   function getItemIconPath(id) {
@@ -1149,6 +1177,155 @@
 
   // ---------- Combat & Block Math ----------
 
+  function isTankDownedJob(job) {
+    return job === 'knight' || job === 'shieldbearer' || job === 'oathwarden';
+  }
+
+  function isPartingShotJob(job) {
+    return job === 'archer' || job === 'deadeye' || job === 'ninja';
+  }
+
+  function getEnemyDownedArchetype(u) {
+    if (!u || u.team !== 'enemy') return null;
+    if (u.job === 'rootfiend') return 'feral';
+    if (u.job === 'darkmage' || u.job === 'ashwraith') return 'siphon';
+    if (
+      u.job === 'brigand' &&
+      (u.isBoss || u.boss || u.elite || u.name?.toLowerCase().includes('torsten') || u.name?.toLowerCase().includes('sapper'))
+    ) {
+      return 'volatile';
+    }
+    return null;
+  }
+
+  function enterHeroDowned(u) {
+    if (!u || u.team !== 'player' || u.isFamiliar || u.downed || u.ko) return false;
+    u.hp = 0;
+    u.downed = true;
+    u.downedMaxHp = Math.ceil(u.maxHp * (isTankDownedJob(u.job) ? 0.65 : 0.5));
+    u.downedHp = u.downedMaxHp;
+    u.deathSaves = { ok: 0, fail: 0 };
+    u.block = 0;
+    spawnPopup(u, 'DOWNED! (1.5× VULN)', '#ff5e7a', -20);
+    addLog(`⚠ ${u.name} is DOWNED! (1.5× VULN — Heal to revive or survive Death Saves)`, 'system');
+    if (SFX.denied) SFX.denied();
+    else SFX.ko();
+    if (vfx3d.triggerVignette) vfx3d.triggerVignette('#d92648', 0.26, 20);
+    return true;
+  }
+
+  function enterEnemyDowned(u) {
+    if (!u || u.team !== 'enemy' || u.downed || u.hasBeenDowned || u.ko) return false;
+    const arch = getEnemyDownedArchetype(u);
+    if (!arch) return false;
+    u.hp = 0;
+    u.downed = true;
+    u.hasBeenDowned = true;
+    u.downedArchetype = arch;
+    u.downedMaxHp = Math.ceil(u.maxHp * 0.5);
+    u.downedHp = u.downedMaxHp;
+    u.block = 0;
+    u.swellRadius = arch === 'volatile' ? 1 : 0;
+    u.swellTurns = arch === 'volatile' ? 2 : 0;
+    u.intent = null;
+    if (arch === 'feral') {
+      u.buffs.atkUp = Math.max(u.buffs.atkUp || 0, 3);
+    }
+    const label =
+      arch === 'siphon'
+        ? 'DOWNED: SOUL SIPHON!'
+        : arch === 'feral'
+        ? 'DOWNED: CORNERED FURY!'
+        : 'DOWNED: VOLATILE SWELL!';
+    spawnPopup(u, label, '#ffad33', -20);
+    addLog(`⚠ ${u.name} entered ${label} (1.5× VULN!)`, 'enemy');
+    if (SFX.denied) SFX.denied();
+    else SFX.ko();
+    if (vfx3d.triggerVignette) vfx3d.triggerVignette('#ff9a2e', 0.24, 18);
+    return true;
+  }
+
+  function reviveDownedByHeal(tgt, healAmt, sourceLabel) {
+    if (!tgt || !tgt.downed) return false;
+    tgt.downed = false;
+    tgt.deathSaves = { ok: 0, fail: 0 };
+    if (tgt._baseMaxEnergy != null) tgt.maxEnergy = tgt._baseMaxEnergy;
+    tgt.hp = Math.min(tgt.maxHp, Math.max(1, Math.round(healAmt)));
+    spawnPopup(tgt, `REVIVED! +${tgt.hp} HP`, '#72ff9f', -18);
+    addLog(`✦ ${tgt.name} stood back up from ${sourceLabel} (+${tgt.hp} HP)!`, tgt.team);
+    return true;
+  }
+
+  function executeKOEffects(tgt, killer = null, spec = null, wasExecuted = false) {
+    tgt.downed = false;
+    tgt.ko = true;
+    tgt.koTimer = tgt.team === 'player' ? 2 : 3;
+    tgt.intent = null;
+    let jpBonus = 0;
+    let expBonus = 0;
+    if (tgt.team === 'enemy') {
+      state.stats.kos++;
+      if (killer && killer.team === 'player') recordDeedProgress('kos', 1);
+      jpBonus = 15;
+      expBonus = 25;
+      if (spec && spec.energyOnKill && killer && killer.team === 'player') {
+        killer.energy += spec.energyOnKill;
+        spawnPopup(killer, `+${spec.energyOnKill} EN`, '#ffe45e', -14);
+      }
+      if (hasRelic('bloodstoneRing') && killer && killer.team === 'player') {
+        killer.hp = Math.min(killer.maxHp, killer.hp + 15);
+        killer.energy += 1;
+        bumpComboChain(killer, 'REAPER +15 HP +1 EN!', '#ff2e97');
+      }
+      if (Math.random() < 0.45) {
+        const drops = ['potion', 'ether', 'remedy', 'bombShard'];
+        const dropId = drops[Math.floor(Math.random() * drops.length)];
+        campaign.bag[dropId] = (campaign.bag[dropId] || 0) + 1;
+        addLog(`${tgt.name} dropped a ${ITEM_CATALOG[dropId].name}!`, 'system');
+      }
+      if (SFX.enemyKill) SFX.enemyKill();
+      else SFX.ko();
+      const kt = getTile(tgt.x, tgt.y);
+      const kp = tileToScreen(tgt.x, tgt.y, kt ? kt.height : 0);
+      if (vfx3d.triggerHitStop) vfx3d.triggerHitStop(5);
+      state.shakeTimer = Math.max(state.shakeTimer, 11);
+      if (vfx3d.triggerVignette) vfx3d.triggerVignette('#ff5a36', 0.28, 18);
+      if (vfx3d.triggerShockwave) vfx3d.triggerShockwave(kp.sx, kp.sy, '#ffb86c');
+      if (vfx3d.spawnBouncingDebris) vfx3d.spawnBouncingDebris(kp.sx, kp.sy, '#ff7a59', 10);
+      spawnPopup(tgt, wasExecuted ? 'EXECUTED!' : 'KO!', '#ffe45e', -20);
+    } else {
+      SFX.ko();
+      spawnPopup(tgt, wasExecuted ? 'EXECUTED!' : 'KO!', '#ff5e7a', -20);
+    }
+    addLog(`${tgt.name} is ${wasExecuted ? 'EXECUTED' : "KO'd"}!`, 'system');
+    return { jpBonus, expBonus };
+  }
+
+  function applyDirectDamageWithDowned(tgt, rawDmg, sourceLabel, killer = null) {
+    if (!tgt || tgt.ko || tgt.crystallized) return { blocked: 0, hpDmg: 0 };
+    const effDmg = tgt.downed ? Math.max(1, Math.round(rawDmg * 1.5)) : Math.max(1, Math.round(rawDmg));
+    const blocked = Math.min(tgt.block, effDmg);
+    tgt.block -= blocked;
+    const hpDmg = effDmg - blocked;
+    tgt.flashTimer = 12;
+    if (tgt.downed) {
+      tgt.downedHp = Math.max(0, (tgt.downedHp || 0) - hpDmg);
+      if (tgt.downedHp <= 0) {
+        executeKOEffects(tgt, killer, null, true);
+      }
+    } else {
+      tgt.hp = Math.max(0, tgt.hp - hpDmg);
+      checkBossPhaseTwo(tgt);
+      if (tgt.hp <= 0) {
+        if (!enterHeroDowned(tgt) && !enterEnemyDowned(tgt)) {
+          executeKOEffects(tgt, killer, null, false);
+          if (sourceLabel) addLog(`${tgt.name} fell to ${sourceLabel}!`, 'system');
+        }
+      }
+    }
+    return { blocked, hpDmg };
+  }
+
   function getAttackAngleBonus(attacker, defender) {
     if (attacker === defender) return { label: null, hitMod: 0, dmgMod: 1 };
     const vx = attacker.x - defender.x;
@@ -1175,8 +1352,17 @@
     if (spec.type === 'itemStorm') return { isHeal: true, isEnergy: true, amount: spec.energyAmount || 2, hit: 100, tags: ['+2 EN', 'DRAW 1'] };
     if (spec.type === 'itemWhetstone') return { isHeal: true, isBuff: true, amount: 0, hit: 100, tags: ['CRIT +25%'] };
     if (spec.type === 'remedy') return { isHeal: true, amount: spec.healAmount, hit: 100, tags: ['CURE'] };
-    if (spec.type === 'itemDmg') return { isHeal: false, amount: spec.dmgAmount, hit: 100, tags: ['FIRE ITEM'] };
-    if (spec.type === 'itemFrost') return { isHeal: false, amount: spec.dmgAmount || 26, hit: 100, tags: ['FROST +', 'CHILL'] };
+    if (spec.type === 'itemDmg') {
+      const d = target.downed ? Math.round(spec.dmgAmount * 1.5) : spec.dmgAmount;
+      const t = target.downed ? ['FIRE ITEM', 'DOWNED 1.5×'] : ['FIRE ITEM'];
+      return { isHeal: false, amount: d, hit: 100, tags: t };
+    }
+    if (spec.type === 'itemFrost') {
+      const base = spec.dmgAmount || 26;
+      const d = target.downed ? Math.round(base * 1.5) : base;
+      const t = target.downed ? ['FROST +', 'CHILL', 'DOWNED 1.5×'] : ['FROST +', 'CHILL'];
+      return { isHeal: false, amount: d, hit: 100, tags: t };
+    }
     if (spec.type === 'heal') {
       let raw = Math.round(attacker.mag * spec.power);
       if (heroHasPassive(attacker, 'innerChi')) raw = Math.round(raw * 1.25);
@@ -1432,9 +1618,19 @@
       }
     }
 
+    if (attacker.downed && isPartingShotJob(attacker.job)) {
+      baseDmg *= 0.75;
+      tags.push('LAST STAND 0.75×');
+    }
+    if (target.downed) {
+      baseDmg *= 1.5;
+      tags.push('DOWNED 1.5×');
+    }
+
     hit = Math.max(45, Math.min(100, Math.round(hit)));
     const dmg = Math.max(4, Math.round(baseDmg));
-    if (dmg >= target.hp + target.block) tags.unshift('LETHAL');
+    const effTargetHp = target.downed ? (target.downedHp || 0) : target.hp;
+    if (dmg >= effTargetHp + target.block) tags.unshift('LETHAL');
 
     return { isHeal: false, amount: dmg, hit, tags };
   }
@@ -2142,7 +2338,7 @@
     dom.turnOrder.innerHTML = order
       .map(
         (u, idx) => `
-      <div class="turn-pip ${u.team} ${u.isFamiliar ? 'familiar' : ''} ${idx === 0 ? 'active' : ''} ${hoveredId && u.id === hoveredId ? 'spotlight' : ''}" data-unit-id="${escapeHtml(u.id)}" data-pip-idx="${idx}" title="${escapeHtml(u.name)} (${escapeHtml(u.jobTitle)})">
+      <div class="turn-pip ${u.team} ${u.isFamiliar ? 'familiar' : ''} ${u.downed ? 'is-downed' : ''} ${idx === 0 ? 'active' : ''} ${hoveredId && u.id === hoveredId ? 'spotlight' : ''}" data-unit-id="${escapeHtml(u.id)}" data-pip-idx="${idx}" title="${escapeHtml(u.name)} (${escapeHtml(u.jobTitle)})${u.downed ? ' — DOWNED' : ''}">
         ${renderPortraitImg(u, u.job, '', u.name)}
         <span class="pip-idx">${idx === 0 ? '★' : idx + 1}</span>
       </div>`
@@ -2162,7 +2358,7 @@
   }
 
   function checkBattleEnd() {
-    const playersAlive = state.units.some((u) => u.team === 'player' && !u.isFamiliar && !u.ko && !u.crystallized);
+    const playersAlive = state.units.some((u) => u.team === 'player' && !u.isFamiliar && !u.ko && !u.crystallized && !u.downed);
     const enemiesAlive = state.units.some((u) => u.team === 'enemy' && !u.ko && !u.crystallized);
     if (!enemiesAlive) {
       finishBattle(true);
@@ -2187,7 +2383,7 @@
     if (campaign.runActive) {
       state.units.forEach((u) => {
         if (u.heroRef) {
-          u.heroRef.hpPersist = u.ko ? 1 : u.hp;
+          u.heroRef.hpPersist = u.ko ? 1 : u.downed ? Math.max(1, Math.ceil(u.maxHp * 0.25)) : u.hp;
         }
       });
     }
@@ -2409,7 +2605,7 @@
     const blockRetain = heroHasPassive(next, 'steadfast') ? 0.5 : hasRelic('guardianAegis') && next.team === 'player' ? 0.35 : 0;
     next.block = Math.floor(next.block * blockRetain);
     next.mp = Math.min(next.maxMp, next.mp + 2);
-    if (heroHasPassive(next, 'innerChi') && next.hp < next.maxHp) {
+    if (heroHasPassive(next, 'innerChi') && !next.downed && next.hp < next.maxHp) {
       const regen = Math.min(6, next.maxHp - next.hp);
       next.hp += regen;
       spawnPopup(next, `+${regen} CHI`, '#6eff9b', -12);
@@ -2441,6 +2637,54 @@
     state.aoeTiles.clear();
 
     if (next.team === 'player' && !next.isFamiliar) {
+      if (next._baseMaxEnergy == null) next._baseMaxEnergy = next.maxEnergy;
+      next.maxEnergy = next._baseMaxEnergy;
+
+      // BG3-Style Death Saves at start of a Downed Hero's turn
+      if (next.downed) {
+        next.deathSaves = next.deathSaves || { ok: 0, fail: 0 };
+        const d20 = Math.floor(Math.random() * 20) + 1;
+        if (d20 === 20) {
+          next.downed = false;
+          next.hp = Math.max(1, Math.ceil(next.maxHp * 0.25));
+          next.deathSaves = { ok: 0, fail: 0 };
+          spawnPopup(next, '🎲 NAT 20! SECOND WIND!', '#ffe066', -22);
+          addLog(`🎲 ${next.name} rolled NAT 20 — SECOND WIND! (+${next.hp} HP)`, 'player');
+          if (SFX.turnStart) SFX.turnStart();
+          if (vfx3d.triggerVignette) vfx3d.triggerVignette('#ffe066', 0.3, 24);
+        } else if (d20 >= 10) {
+          next.deathSaves.ok++;
+          if (next.deathSaves.ok >= 3) {
+            next.downed = false;
+            next.hp = Math.max(1, Math.ceil(next.maxHp * 0.25));
+            next.deathSaves = { ok: 0, fail: 0 };
+            spawnPopup(next, `🎲 SAVE ${d20} — BACK UP!`, '#7dffb3', -22);
+            addLog(`🎲 ${next.name} succeeded 3 Death Saves (${d20}) — BACK UP at ${next.hp} HP!`, 'player');
+            if (SFX.turnStart) SFX.turnStart();
+          } else {
+            spawnPopup(next, `🎲 SAVE ${d20} (✦ ${next.deathSaves.ok}/3)`, '#7dffb3', -20);
+            addLog(`🎲 ${next.name} rolled Death Save ${d20} — Success (✦ ${next.deathSaves.ok}/3).`, 'player');
+          }
+        } else {
+          next.deathSaves.fail++;
+          if (next.deathSaves.fail >= 3) {
+            next.downed = false;
+            next.ko = true;
+            next.koTimer = 2;
+            spawnPopup(next, `☠ SAVE ${d20} — BLED OUT!`, '#ff4d6d', -22);
+            addLog(`☠ ${next.name} failed Death Save ${d20} — BLED OUT! (Crystallizing in 2 turns)`, 'system');
+            SFX.ko();
+            updateActiveCard();
+            renderTurnQueue();
+            if (!checkBattleEnd()) advanceToNextTurn();
+            return;
+          } else {
+            spawnPopup(next, `☠ SAVE ${d20} (✕ ${next.deathSaves.fail}/3)`, '#ff6b6b', -20);
+            addLog(`☠ ${next.name} rolled Death Save ${d20} — Fail (✕ ${next.deathSaves.fail}/3).`, 'system');
+          }
+        }
+      }
+
       if (hasRelic('blightFangs') && next.hp > 1) {
         next.hp = Math.max(1, next.hp - 5);
         spawnPopup(next, '-5 BLIGHT', '#ff3355', -10);
@@ -2453,27 +2697,36 @@
       next.burnRefundUsedTurn = false;
       next.usedBagThisTurn = false;
       next.guaranteedCrit = false;
+      const baseTurnMove = next.downed
+        ? 1
+        : Math.min(next.move, 2) + (next.turnsTaken === 1 && hasRelic('windwalkerSpurs') ? 1 : 0);
       state.undoSnap = {
         unitId: next.id,
         x: next.x,
         y: next.y,
         facing: next.facing,
-        turnMoveLeft: Math.min(next.move, 2) + (next.turnsTaken === 1 && hasRelic('windwalkerSpurs') ? 1 : 0),
+        turnMoveLeft: baseTurnMove,
         valid: false,
       };
       if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
       state.comboChain = 0;
       if (dom.comboChainBadge) dom.comboChainBadge.classList.add('hidden');
 
-      const banked = next.bankedEnergy || 0;
-      next.bankedEnergy = 0;
-      next.energy = next.maxEnergy + banked + (next.turnsTaken === 1 && hasRelic('aetherBattery') ? 1 : 0);
-      if (banked > 0) {
-        const bt = getTile(next.x, next.y);
-        vfx3d.spawnSpell('relic', [tileToScreen(next.x, next.y, bt ? bt.height : 0)], null, 2);
-        spawnPopup(next, `+${banked} BANKED EN`, '#ff9a3c', -16);
+      if (next.downed) {
+        next.energy = 1;
+        next.maxEnergy = 1;
+        next.turnMoveLeft = 1;
+      } else {
+        const banked = next.bankedEnergy || 0;
+        next.bankedEnergy = 0;
+        next.energy = next.maxEnergy + banked + (next.turnsTaken === 1 && hasRelic('aetherBattery') ? 1 : 0);
+        if (banked > 0) {
+          const bt = getTile(next.x, next.y);
+          vfx3d.spawnSpell('relic', [tileToScreen(next.x, next.y, bt ? bt.height : 0)], null, 2);
+          spawnPopup(next, `+${banked} BANKED EN`, '#ff9a3c', -16);
+        }
+        next.turnMoveLeft = baseTurnMove;
       }
-      next.turnMoveLeft = Math.min(next.move, 2) + (next.turnsTaken === 1 && hasRelic('windwalkerSpurs') ? 1 : 0);
       next.freeShiftsLeft = (heroHasPassive(next, 'chronoshift') ? 2 : 1) + (hasRelic('chronoDial') ? 1 : 0);
       if (campaign.runActive && !state.isTutorial && campaign.mutator === 'ironVanguard') {
         addUnitBlock(next, 6);
@@ -2794,15 +3047,19 @@
 
   function finalizeSecondaryDamage(unit, sourceLabel) {
     if (!unit || unit.ko || unit.crystallized) return;
+    if (unit.downed) {
+      if ((unit.downedHp || 0) <= 0) {
+        executeKOEffects(unit, null, null, true);
+        addLog(`${unit.name} was executed by ${sourceLabel}!`, 'system');
+      }
+      return;
+    }
     checkBossPhaseTwo(unit);
     if (unit.hp <= 0) {
-      unit.ko = true;
-      unit.koTimer = 3;
-      unit.intent = null;
-      if (unit.team === 'enemy') state.stats.kos++;
-      SFX.ko();
-      spawnPopup(unit, 'KO!', '#ff5e7a', -16);
-      addLog(`${unit.name} is KO'd by ${sourceLabel}!`, 'system');
+      if (!enterHeroDowned(unit) && !enterEnemyDowned(unit)) {
+        executeKOEffects(unit, null, null, false);
+        addLog(`${unit.name} is KO'd by ${sourceLabel}!`, 'system');
+      }
     }
   }
 
@@ -3381,9 +3638,13 @@
 
   function hasPlayableCards(u) {
     if (!u || !Array.isArray(u.hand)) return false;
+    const isDowned = !!u.downed;
+    const canParting = isDowned && isPartingShotJob(u.job);
     return u.hand.some((inst) => {
       const card = resolveCard(inst);
-      return !!(card && u.energy >= resolveEffectiveCardCost(u, card));
+      if (!card) return false;
+      if (isDowned && card.category === 'attack' && !canParting) return false;
+      return u.energy >= resolveEffectiveCardCost(u, card);
     });
   }
 
@@ -3458,7 +3719,11 @@
       dom.btnUndoMove.classList.toggle('hidden', !canUndo);
     }
 
-    const burnSpec = JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
+    const isDowned = !!u.downed;
+    const canPartingShot = isDowned && isPartingShotJob(u.job);
+    const burnSpec = isDowned
+      ? { label: '+1 Crawl & +3 Block', move: 1, block: 3 }
+      : JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
     dom.btnBurnMode.textContent = state.burnMode ? `Burn: ON (${burnSpec.label})` : 'Burn: OFF';
     dom.btnBurnMode.title = `Burn next clicked card into: ${burnSpec.label}`;
     dom.btnBurnMode.classList.toggle('active-burn', state.burnMode);
@@ -3509,7 +3774,10 @@
         if (!card) return '';
         const effCost = resolveEffectiveCardCost(u, card);
         const unaffordable = u.energy < effCost;
-        const disabled = !state.burnMode && unaffordable;
+        const isAttackCard = card.category === 'attack';
+        const downedLocked = isDowned && isAttackCard && !canPartingShot;
+        const lastStandReady = isDowned && isAttackCard && canPartingShot;
+        const disabled = !state.burnMode && (unaffordable || downedLocked);
         let animCls = '';
         let delayStyle = '';
         if (inst._justMerged) animCls = 'anim-fuse';
@@ -3523,10 +3791,11 @@
         const mergeCls = card.rank < 3 && (mergeCounts[inst.cardId] || 0) >= 2 ? 'can-merge' : '';
         const fuseCls = fuseReadySet.has(idx) ? 'can-fuse' : '';
         const selectedCls = state.mode === 'target' && state.selectedCardIndex === idx ? 'is-selected' : '';
+        const downedCls = downedLocked && !state.burnMode ? 'downed-locked' : lastStandReady ? 'last-stand-ready' : '';
         return `
-          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls} ${fuseCls} ${selectedCls}" data-hidx="${idx}" data-idx="${idx}" data-cost="${effCost}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
+          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls} ${fuseCls} ${selectedCls} ${downedCls}" data-hidx="${idx}" data-idx="${idx}" data-cost="${effCost}" ${disabled ? 'data-disabled="1"' : ''} ${downedLocked && !state.burnMode ? 'data-downed-locked="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
             <span class="card-hotkey">${idx + 1}</span>
-            ${fuseReadySet.has(idx) ? '<span class="fuse-badge">✦ FUSE</span>' : ''}
+            ${downedLocked && !state.burnMode ? '<span class="downed-lock-tag">DOWNED</span>' : fuseReadySet.has(idx) ? '<span class="fuse-badge">✦ FUSE</span>' : ''}
             <div>
               <div class="card-top">
                 <span class="card-name"><span class="card-glyph">${getCardGlyph(card)}</span>${escapeHtml(card.displayName)}</span>
@@ -3699,8 +3968,12 @@
           void cardEl.offsetWidth;
           cardEl.classList.add('denied-shake');
           setTimeout(() => cardEl.classList.remove('denied-shake'), 320);
-          const needEn = cardEl.dataset.cost || '?';
-          addLog(`Need ${needEn} EN — press B to Burn (+2 Move, +5 Block)`, 'system');
+          if (cardEl.dataset.downedLocked === '1') {
+            addLog('Downed! Cannot attack — use Utility/Defense, Burn (+1 Crawl, +3 Block), or wait for a Heal.', 'system');
+          } else {
+            const needEn = cardEl.dataset.cost || '?';
+            addLog(`Need ${needEn} EN — press B to Burn (+2 Move, +5 Block)`, 'system');
+          }
           return;
         }
         onCardClicked(Number(cardEl.dataset.hidx));
@@ -3738,53 +4011,61 @@
       u.hand.splice(handIdx, 1);
       inst.rank = 1;
       u.discardPile.push(inst);
-      const burnSpec = JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
+      const burnSpec = u.downed
+        ? { label: '+1 Crawl & +3 Block', move: 1, block: 3 }
+        : JOBS[u.job]?.burn || { label: '+2 Move & +5 Block', move: 2, block: 5 };
       if (burnSpec.move) u.turnMoveLeft += burnSpec.move;
       if (burnSpec.block) addUnitBlock(u, burnSpec.block);
-      if (burnSpec.parry || burnSpec.grantParry) u.parry = Math.min(2, (u.parry || 0) + (burnSpec.parry || 1));
-      if (burnSpec.heal) u.hp = Math.min(u.maxHp, u.hp + burnSpec.heal);
-      if (burnSpec.charge) u.arcaneCharge = Math.min(3, (u.arcaneCharge || 0) + burnSpec.charge);
-      if (burnSpec.ct) u.ct = Math.min(95, u.ct + burnSpec.ct);
-      if (burnSpec.draw) drawCards(u, burnSpec.draw, false);
-      if (burnSpec.grantCrit) {
-        u.guaranteedCrit = true;
-        spawnPopup(u, 'BURN: DEADEYE LOCK!', '#ffe45e', -20);
-      }
-      if (burnSpec.bonusRange) {
-        u.bonusRange = (u.bonusRange || 0) + burnSpec.bonusRange;
-      }
-      if (burnSpec.thorns) {
-        u.burnThorns = burnSpec.thorns;
-        spawnPopup(u, `BURN: THORNS +${burnSpec.thorns}!`, '#ff9a3c', -20);
-      }
-      if (burnSpec.cleanse) {
-        u.buffs.slow = 0;
-        u.buffs.atkDown = 0;
-        u.buffs.defDown = 0;
-        spawnPopup(u, 'BURN: CLEANSED!', '#7dffb3', -20);
-      }
-      if (burnSpec.chillNearest) {
-        const foes = state.units.filter((e) => e.team === 'enemy' && !e.ko && !e.crystallized);
-        foes.sort((a, b) => manhattan(u.x, u.y, a.x, a.y) - manhattan(u.x, u.y, b.x, b.y));
-        if (foes[0]) {
-          foes[0].buffs.slow = Math.max(foes[0].buffs.slow || 0, 2);
-          spawnPopup(foes[0], 'BURN: FROST CHILL!', '#7ce8ff', -14);
+      if (!u.downed) {
+        if (burnSpec.parry || burnSpec.grantParry) u.parry = Math.min(2, (u.parry || 0) + (burnSpec.parry || 1));
+        if (burnSpec.heal) u.hp = Math.min(u.maxHp, u.hp + burnSpec.heal);
+        if (burnSpec.charge) u.arcaneCharge = Math.min(3, (u.arcaneCharge || 0) + burnSpec.charge);
+        if (burnSpec.ct) u.ct = Math.min(95, u.ct + burnSpec.ct);
+        if (burnSpec.draw) drawCards(u, burnSpec.draw, false);
+        if (burnSpec.grantCrit) {
+          u.guaranteedCrit = true;
+          spawnPopup(u, 'BURN: DEADEYE LOCK!', '#ffe45e', -20);
         }
-      }
-      if (burnSpec.igniteAdj) {
-        state.units.forEach((e) => {
-          if (e.team === 'enemy' && !e.ko && !e.crystallized && manhattan(u.x, u.y, e.x, e.y) <= 1) {
-            state.hazards.set(tileKey(e.x, e.y), { kind: 'fire', turns: 3 });
-            spawnPopup(e, 'BURN: IGNITED!', '#ff6b2b', -14);
+        if (burnSpec.bonusRange) {
+          u.bonusRange = (u.bonusRange || 0) + burnSpec.bonusRange;
+        }
+        if (burnSpec.thorns) {
+          u.burnThorns = burnSpec.thorns;
+          spawnPopup(u, `BURN: THORNS +${burnSpec.thorns}!`, '#ff9a3c', -20);
+        }
+        if (burnSpec.cleanse) {
+          u.buffs.slow = 0;
+          u.buffs.atkDown = 0;
+          u.buffs.defDown = 0;
+          spawnPopup(u, 'BURN: CLEANSED!', '#7dffb3', -20);
+        }
+        if (burnSpec.chillNearest) {
+          const foes = state.units.filter((e) => e.team === 'enemy' && !e.ko && !e.crystallized);
+          foes.sort((a, b) => manhattan(u.x, u.y, a.x, a.y) - manhattan(u.x, u.y, b.x, b.y));
+          if (foes[0]) {
+            foes[0].buffs.slow = Math.max(foes[0].buffs.slow || 0, 2);
+            spawnPopup(foes[0], 'BURN: FROST CHILL!', '#7ce8ff', -14);
           }
-        });
-      }
-      if (burnSpec.healAlly) {
-        const allies = state.units.filter((al) => al.team === 'player' && !al.ko && !al.crystallized);
-        allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
-        if (allies[0]) {
-          allies[0].hp = Math.min(allies[0].maxHp, allies[0].hp + burnSpec.healAlly);
-          spawnPopup(allies[0], `MEAD +${burnSpec.healAlly} HP!`, '#7dffb3', -14);
+        }
+        if (burnSpec.igniteAdj) {
+          state.units.forEach((e) => {
+            if (e.team === 'enemy' && !e.ko && !e.crystallized && manhattan(u.x, u.y, e.x, e.y) <= 1) {
+              state.hazards.set(tileKey(e.x, e.y), { kind: 'fire', turns: 3 });
+              spawnPopup(e, 'BURN: IGNITED!', '#ff6b2b', -14);
+            }
+          });
+        }
+        if (burnSpec.healAlly) {
+          const allies = state.units.filter((al) => al.team === 'player' && !al.ko && !al.crystallized);
+          allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
+          if (allies[0]) {
+            if (allies[0].downed) {
+              reviveDownedByHeal(allies[0], burnSpec.healAlly, 'Mead Burn');
+            } else {
+              allies[0].hp = Math.min(allies[0].maxHp, allies[0].hp + burnSpec.healAlly);
+              spawnPopup(allies[0], `MEAD +${burnSpec.healAlly} HP!`, '#7dffb3', -14);
+            }
+          }
         }
       }
 
@@ -3808,15 +4089,18 @@
         allies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
         const lowest = allies[0] || u;
         if (tier === 1) {
-          lowest.hp = Math.min(lowest.maxHp, lowest.hp + 10);
+          if (lowest.downed) reviveDownedByHeal(lowest, 10, 'Hearth Ember');
+          else lowest.hp = Math.min(lowest.maxHp, lowest.hp + 10);
           bumpComboChain(lowest, 'HEARTH EMBER +10 HP', '#ff2e97');
         } else if (tier === 2) {
-          lowest.hp = Math.min(lowest.maxHp, lowest.hp + 14);
+          if (lowest.downed) reviveDownedByHeal(lowest, 14, 'Hearth Ember');
+          else lowest.hp = Math.min(lowest.maxHp, lowest.hp + 14);
           lowest.ct = Math.min(100, lowest.ct + 15);
           bumpComboChain(lowest, 'HEARTH EMBER +14 HP +15 CT', '#ff2e97');
         } else {
           allies.forEach((al) => {
-            al.hp = Math.min(al.maxHp, al.hp + 10);
+            if (al.downed) reviveDownedByHeal(al, 10, 'Hearth Ember');
+            else al.hp = Math.min(al.maxHp, al.hp + 10);
           });
           lowest.ct = Math.min(100, lowest.ct + 20);
           lowest.buffs.slow = 0;
@@ -3840,6 +4124,13 @@
       mergeAdjacentCards(u, true);
       updateActiveCard();
       renderHandDock();
+      return;
+    }
+
+    if (u.downed && card.category === 'attack' && !isPartingShotJob(u.job)) {
+      if (SFX.denied) SFX.denied();
+      else SFX.cancel();
+      addLog('Downed! Cannot attack — use Utility/Defense, Burn (+1 Crawl, +3 Block), or wait for a Heal.', 'system');
       return;
     }
 
@@ -4446,8 +4737,22 @@
       const tgt = getUnitAt(ux, uy, spec.type === 'revive' || !!spec.reviveHp);
       if (!tgt) continue;
 
-      if (spec.type === 'revive' || (spec.reviveHp && tgt.ko && tgt.team === unit.team)) {
-        if (!tgt.ko) continue;
+      if (spec.type === 'revive' || (spec.reviveHp && (tgt.ko || tgt.downed) && tgt.team === unit.team)) {
+        if (!tgt.ko && !tgt.downed) continue;
+        if (tgt.downed) {
+          tgt.downed = false;
+          tgt.deathSaves = { ok: 0, fail: 0 };
+          if (tgt._baseMaxEnergy != null) tgt.maxEnergy = tgt._baseMaxEnergy;
+          const standHp = Math.min(tgt.maxHp, Math.max(1, Math.ceil(tgt.maxHp * 0.5)));
+          tgt.hp = standHp;
+          addUnitBlock(tgt, 8 + (spec.block || 0));
+          anyHit = true;
+          totalJp += 18;
+          totalExp += 25;
+          spawnPopup(tgt, `REVIVED! +${standHp} HP +8 BLK`, '#72ff9f', -18);
+          addLog(`${unit.name} revives Downed ${tgt.name} at ${standHp} HP + 8 Block (no Scar)!`, unit.team);
+          continue;
+        }
         tgt.ko = false;
         tgt.koTimer = 0;
         const revAmt = spec.reviveHp || spec.healAmount;
@@ -4473,15 +4778,20 @@
       if (spec.type === 'itemHearth') {
         if (tgt.team !== unit.team) continue;
         const healAmt = Math.max(18, Math.round(tgt.maxHp * (spec.healPct || 0.45)));
-        tgt.hp = Math.min(tgt.maxHp, tgt.hp + healAmt);
+        const wasDowned = !!tgt.downed;
+        if (wasDowned) {
+          reviveDownedByHeal(tgt, healAmt, 'Hearth Draught');
+        } else {
+          tgt.hp = Math.min(tgt.maxHp, tgt.hp + healAmt);
+          spawnPopup(tgt, `HEARTH +${healAmt}`, '#7dffb3');
+          addLog(`${unit.name} uses Hearth Draught on ${tgt.name} (+${healAmt} HP & cleansed)!`, unit.team);
+        }
         tgt.buffs.slow = 0;
         tgt.buffs.atkDown = 0;
         tgt.buffs.defDown = 0;
         anyHit = true;
         totalJp += 12;
         totalExp += 15;
-        spawnPopup(tgt, `HEARTH +${healAmt}`, '#7dffb3');
-        addLog(`${unit.name} uses Hearth Draught on ${tgt.name} (+${healAmt} HP & cleansed)!`, unit.team);
         continue;
       }
 
@@ -4505,12 +4815,16 @@
         tgt.buffs.slow = 0;
         tgt.buffs.atkDown = 0;
         tgt.buffs.defDown = 0;
-        tgt.hp = Math.min(tgt.maxHp, tgt.hp + spec.healAmount);
+        if (tgt.downed) {
+          reviveDownedByHeal(tgt, spec.healAmount, 'Remedy');
+        } else {
+          tgt.hp = Math.min(tgt.maxHp, tgt.hp + spec.healAmount);
+          spawnPopup(tgt, `CURED +${spec.healAmount}`, '#7dffb3');
+          addLog(`${unit.name} uses Remedy on ${tgt.name}.`, unit.team);
+        }
         anyHit = true;
         totalJp += 12;
         totalExp += 15;
-        spawnPopup(tgt, `CURED +${spec.healAmount}`, '#7dffb3');
-        addLog(`${unit.name} uses Remedy on ${tgt.name}.`, unit.team);
         continue;
       }
 
@@ -4527,7 +4841,13 @@
       if (spec.type === 'itemHeal' || spec.type === 'heal') {
         if (tgt.team !== unit.team) continue;
         const res = previewActionOnUnit(unit, tgt, spec);
-        tgt.hp = Math.min(tgt.maxHp, tgt.hp + res.amount);
+        if (tgt.downed) {
+          reviveDownedByHeal(tgt, res.amount, spec.name || 'Heal');
+        } else {
+          tgt.hp = Math.min(tgt.maxHp, tgt.hp + res.amount);
+          spawnPopup(tgt, `+${res.amount}`, '#6eff9b');
+          addLog(`${unit.name}'s ${spec.name} heals ${tgt.name} for ${res.amount} HP.`, unit.team);
+        }
         if (spec.block) addUnitBlock(tgt, spec.block);
         if (spec.type === 'heal' && heroHasPassive(unit, 'benediction')) addUnitBlock(tgt, 8);
         if (spec.cureStatus) {
@@ -4538,8 +4858,6 @@
         anyHit = true;
         totalJp += 14;
         totalExp += 18;
-        spawnPopup(tgt, `+${res.amount}`, '#6eff9b');
-        addLog(`${unit.name}'s ${spec.name} heals ${tgt.name} for ${res.amount} HP.`, unit.team);
         continue;
       }
 
@@ -4680,7 +4998,12 @@
         const blocked = Math.min(tgt.block, rawDmg);
         tgt.block -= blocked;
         const hpDmg = rawDmg - blocked;
-        tgt.hp = Math.max(0, tgt.hp - hpDmg);
+        const wasDownedBeforeHit = !!tgt.downed;
+        if (wasDownedBeforeHit) {
+          tgt.downedHp = Math.max(0, (tgt.downedHp || 0) - hpDmg);
+        } else {
+          tgt.hp = Math.max(0, tgt.hp - hpDmg);
+        }
         tgt.flashTimer = 14;
         triggerUnitHitReaction(tgt, unit, 7);
         state.shakeTimer = (spec.vfxTier || 1) >= 3 ? 13 : isCrit ? 11 : 6;
@@ -4759,19 +5082,21 @@
         );
 
         // Run Relic: Prism Catalyst (★★★ Rank III offensive cast triggers neon 40% aftershock!)
-        if (hasRelic('prismCatalyst') && unit.team === 'player' && (spec.rank || 1) >= 3 && tgt.hp > 0 && tgt.team === 'enemy') {
+        if (hasRelic('prismCatalyst') && unit.team === 'player' && (spec.rank || 1) >= 3 && (tgt.hp > 0 || (tgt.downed && tgt.downedHp > 0)) && tgt.team === 'enemy') {
           const shock = Math.max(5, Math.round(rawDmg * 0.4));
-          tgt.hp = Math.max(0, tgt.hp - shock);
+          if (tgt.downed) tgt.downedHp = Math.max(0, (tgt.downedHp || 0) - Math.round(shock * 1.5));
+          else tgt.hp = Math.max(0, tgt.hp - shock);
           const tt = getTile(tgt.x, tgt.y);
           vfx3d.spawnSpell('bolt', [tileToScreen(tgt.x, tgt.y, tt ? tt.height : 0)], null, 2);
           bumpComboChain(tgt, `AFTERSHOCK -${shock}!`, '#d946ff');
           addLog(`◈ Prism Catalyst unleashed a ${shock} DMG neon aftershock on ${tgt.name}!`, 'player');
         }
 
-        // Knockback, Pull & Cliff Fall Damage
-        if ((spec.id === 'shieldBash' || spec.id === 'auraBlast' || spec.knockback) && tgt.hp > 0 && tgt !== unit) {
+        // Knockback, Pull & Cliff Fall Damage (works on standing AND Downed units!)
+        const tgtStillOnBoard = tgt.downed ? (tgt.downedHp || 0) > 0 : tgt.hp > 0;
+        if ((spec.id === 'shieldBash' || spec.id === 'auraBlast' || spec.knockback) && tgtStillOnBoard && tgt !== unit) {
           applyKnockback(unit, tgt);
-        } else if (spec.pull && tgt.hp > 0 && tgt !== unit) {
+        } else if (spec.pull && tgtStillOnBoard && tgt !== unit) {
           applyPull(unit, tgt);
         }
 
@@ -4800,44 +5125,18 @@
         // Boss Phase II Awakening at <= 50% HP
         checkBossPhaseTwo(tgt);
 
-        if (tgt.hp <= 0) {
-          tgt.ko = true;
-          tgt.koTimer = 3;
-          tgt.intent = null;
-          if (tgt.team === 'enemy') {
-            state.stats.kos++;
-            if (unit.team === 'player') recordDeedProgress('kos', 1);
-            totalJp += 15;
-            totalExp += 25;
-            if (spec.energyOnKill && unit.team === 'player') {
-              unit.energy += spec.energyOnKill;
-              spawnPopup(unit, `+${spec.energyOnKill} EN`, '#ffe45e', -14);
-            }
-            if (hasRelic('bloodstoneRing') && unit.team === 'player') {
-              unit.hp = Math.min(unit.maxHp, unit.hp + 15);
-              unit.energy += 1;
-              bumpComboChain(unit, 'REAPER +15 HP +1 EN!', '#ff2e97');
-            }
-            if (Math.random() < 0.45) {
-              const drops = ['potion', 'ether', 'remedy', 'bombShard'];
-              const dropId = drops[Math.floor(Math.random() * drops.length)];
-              campaign.bag[dropId] = (campaign.bag[dropId] || 0) + 1;
-              addLog(`${tgt.name} dropped a ${ITEM_CATALOG[dropId].name}!`, 'system');
-            }
-            if (SFX.enemyKill) SFX.enemyKill();
-            else SFX.ko();
-            const kt = getTile(tgt.x, tgt.y);
-            const kp = tileToScreen(tgt.x, tgt.y, kt ? kt.height : 0);
-            if (vfx3d.triggerHitStop) vfx3d.triggerHitStop(5);
-            state.shakeTimer = Math.max(state.shakeTimer, 11);
-            if (vfx3d.triggerVignette) vfx3d.triggerVignette('#ff5a36', 0.28, 18);
-            if (vfx3d.triggerShockwave) vfx3d.triggerShockwave(kp.sx, kp.sy, '#ffb86c');
-            if (vfx3d.spawnBouncingDebris) vfx3d.spawnBouncingDebris(kp.sx, kp.sy, '#ff7a59', 10);
-            spawnPopup(tgt, 'KO!', '#ffe45e', -20);
-          } else {
-            SFX.ko();
+        if (wasDownedBeforeHit) {
+          if ((tgt.downedHp || 0) <= 0) {
+            const koRes = executeKOEffects(tgt, unit, spec, true);
+            totalJp += koRes.jpBonus;
+            totalExp += koRes.expBonus;
           }
-          addLog(`${tgt.name} is KO'd!`, 'system');
+        } else if (tgt.hp <= 0) {
+          if (!enterHeroDowned(tgt) && !enterEnemyDowned(tgt)) {
+            const koRes = executeKOEffects(tgt, unit, spec, false);
+            totalJp += koRes.jpBonus;
+            totalExp += koRes.expBonus;
+          }
         }
       } else {
         SFX.miss();
@@ -4897,6 +5196,101 @@
       await sleep(340);
       if (!state.stage || state.mode === 'ended' || checkBattleEnd()) return;
       if (aiUnit.ko || aiUnit.crystallized) return;
+
+      // Asymmetric Enemy Downed Turns (feral / siphon / volatile)
+      if (aiUnit.downed) {
+        const arch = aiUnit.downedArchetype || getEnemyDownedArchetype(aiUnit);
+        if (arch === 'feral') {
+          const adjHeroes = state.units.filter(
+            (u) => u.team === 'player' && !u.ko && !u.crystallized && manhattan(aiUnit.x, aiUnit.y, u.x, u.y) <= 1
+          );
+          if (adjHeroes.length > 0) {
+            adjHeroes.sort((a, b) => (a.downed ? a.downedHp : a.hp) - (b.downed ? b.downedHp : b.hp));
+            const t = adjHeroes[0];
+            const lashDmg = Math.max(6, Math.round(aiUnit.atk * 1.2));
+            SFX.sword();
+            const tt = getTile(t.x, t.y);
+            vfx3d.spawnSpell('slash', [tileToScreen(t.x, t.y, tt ? tt.height : 0)], null, 2);
+            triggerUnitHitReaction(t, aiUnit, 7);
+            state.shakeTimer = Math.max(state.shakeTimer, 8);
+            const res = applyDirectDamageWithDowned(t, lashDmg, `${aiUnit.name}'s Cornered Fury`, aiUnit);
+            spawnPopup(t, `CORNERED FURY! -${res.hpDmg || res.blocked}`, '#ff6b6b', -18);
+            addLog(`🔥 ${aiUnit.name} lashes ${t.name} in Cornered Fury for ${res.hpDmg + res.blocked} DMG!`, 'enemy');
+          } else {
+            addUnitBlock(aiUnit, 6);
+            SFX.buff();
+            spawnPopup(aiUnit, 'CORNERED FURY +6 BLK', '#ffad33', -16);
+            addLog(`${aiUnit.name} snarls in Cornered Fury (+6 Block).`, 'enemy');
+          }
+        } else if (arch === 'siphon') {
+          const standHeroes = state.units
+            .filter(
+              (u) =>
+                u.team === 'player' &&
+                !u.ko &&
+                !u.crystallized &&
+                !u.downed &&
+                manhattan(aiUnit.x, aiUnit.y, u.x, u.y) <= 4
+            )
+            .sort((a, b) => manhattan(aiUnit.x, aiUnit.y, a.x, a.y) - manhattan(aiUnit.x, aiUnit.y, b.x, b.y));
+          if (standHeroes.length > 0) {
+            const t = standHeroes[0];
+            t.ct = Math.max(0, t.ct - 25);
+            t.buffs.slow = Math.max(t.buffs.slow || 0, 2);
+            SFX.ice();
+            const tt = getTile(t.x, t.y);
+            vfx3d.spawnSpell('dark', [tileToScreen(t.x, t.y, tt ? tt.height : 0)], null, 2);
+            spawnPopup(t, '⚡ SOUL SIPHON (-25 CT / CHILL)!', '#c77dff', -18);
+            addLog(`⚡ ${aiUnit.name} drains ${t.name} with Soul Siphon (-25 CT & Chilled)!`, 'enemy');
+          } else {
+            spawnPopup(aiUnit, 'SOUL SIPHON', '#c77dff', -14);
+            addLog(`${aiUnit.name} pulses with Soul Siphon (no standing hero in range).`, 'enemy');
+          }
+        } else if (arch === 'volatile') {
+          aiUnit.swellTurns = (aiUnit.swellTurns || 1) - 1;
+          if (aiUnit.swellTurns > 0) {
+            aiUnit.swellRadius = Math.min(2, (aiUnit.swellRadius || 1) + 1);
+            SFX.fire();
+            spawnPopup(aiUnit, `💥 SWELLING (R:${aiUnit.swellRadius})!`, '#ff6b2b', -18);
+            addLog(`💥 ${aiUnit.name} swells unstably — Blast Radius expanded to ${aiUnit.swellRadius}!`, 'enemy');
+          } else {
+            const rad = aiUnit.swellRadius || 2;
+            const blastDmg = Math.max(12, Math.round(aiUnit.maxHp * 0.45));
+            const bt = getTile(aiUnit.x, aiUnit.y);
+            const bp = tileToScreen(aiUnit.x, aiUnit.y, bt ? bt.height : 0);
+            SFX.fire();
+            if (SFX.playShockwaveImpact) SFX.playShockwaveImpact('fire', 3, true);
+            if (vfx3d.triggerShockwave) vfx3d.triggerShockwave(bp.sx, bp.sy, '#ff5a36', 1.35, 130);
+            if (vfx3d.spawnBouncingDebris) vfx3d.spawnBouncingDebris(bp.sx, bp.sy, 'fire', 22);
+            state.shakeTimer = 14;
+            spawnVfx('fire', aiUnit.x, aiUnit.y, rad);
+            spawnPopup(aiUnit, `💥 DETONATED (${blastDmg})!`, '#ff5a36', -22);
+            addLog(`💥 ${aiUnit.name} DETONATES in an Unstable Swell (R:${rad}, ${blastDmg} Fire DMG to ALL units)!`, 'enemy');
+            for (const other of state.units) {
+              if (
+                other !== aiUnit &&
+                !other.ko &&
+                !other.crystallized &&
+                manhattan(aiUnit.x, aiUnit.y, other.x, other.y) <= rad
+              ) {
+                triggerUnitHitReaction(other, aiUnit, 9);
+                const res = applyDirectDamageWithDowned(other, blastDmg, `${aiUnit.name}'s Unstable Swell`, aiUnit);
+                spawnPopup(other, `BLAST -${res.hpDmg || res.blocked}`, '#ff6b2b', -14);
+              }
+            }
+            aiUnit.downed = false;
+            aiUnit.ko = true;
+            aiUnit.crystallized = true;
+            aiUnit.intent = null;
+            state.stats.kos++;
+          }
+        }
+        updateActiveCard();
+        updateForecastCard();
+        renderTurnQueue();
+        await sleep(280);
+        return;
+      }
 
       if (aiUnit.bossTelegraph) {
         const bt = aiUnit.bossTelegraph;
@@ -5049,6 +5443,23 @@
     if (unit.ko) {
       pills.push(`<span class="buff-pill ko">KO (${Math.ceil(unit.koTimer)})</span>`);
     } else {
+      if (unit.downed) {
+        if (unit.team === 'player') {
+          const ok = unit.deathSaves?.ok || 0;
+          const fail = unit.deathSaves?.fail || 0;
+          const okPips = [0, 1, 2].map((i) => `<span class="ds-pip ok ${i < ok ? 'filled' : ''}">✦</span>`).join('');
+          const failPips = [0, 1, 2].map((i) => `<span class="ds-pip fail ${i < fail ? 'filled' : ''}">✕</span>`).join('');
+          pills.push(`<span class="downed-status-bar"><span>DOWNED 1.5×</span><span class="ds-pips">${okPips}${failPips}</span></span>`);
+        } else {
+          const archLbl =
+            unit.downedArchetype === 'feral'
+              ? 'FURY'
+              : unit.downedArchetype === 'siphon'
+              ? 'SIPHON'
+              : `SWELL R:${unit.swellRadius || 1}`;
+          pills.push(`<span class="downed-status-bar enemy-downed"><span>DOWNED 1.5×</span><span>${archLbl}</span></span>`);
+        }
+      }
       if (unit.parry > 0) pills.push(`<span class="buff-pill defUp">PARRY ×${unit.parry}</span>`);
       if (unit.arcaneCharge > 0) pills.push(`<span class="buff-pill atkUp">ARCANE ×${unit.arcaneCharge}</span>`);
       if (unit.buffs.atkUp > 0) pills.push(`<span class="buff-pill atkUp">ATK+</span>`);
@@ -5066,10 +5477,12 @@
     applyPortraitToImg(dom.actPortrait, u, u.job);
     dom.actName.textContent = u.name;
     const lvStr = u.heroRef ? `Lv.${u.heroRef.level} ` : '';
-    dom.actJob.textContent = `${lvStr}${u.jobTitle} • ${u.team === 'player' ? 'Ally' : 'Enemy'}`;
+    dom.actJob.textContent = `${lvStr}${u.jobTitle} • ${u.team === 'player' ? 'Ally' : 'Enemy'}${u.downed ? ' • DOWNED' : ''}`;
     renderBuffPills(dom.actBuffs, u);
-    dom.actHpFill.style.width = `${(u.hp / u.maxHp) * 100}%`;
-    dom.actHpText.textContent = `${u.hp}/${u.maxHp}`;
+    const curHp = u.downed ? (u.downedHp || 0) : u.hp;
+    const maxHp = u.downed ? (u.downedMaxHp || 1) : u.maxHp;
+    dom.actHpFill.style.width = `${(curHp / maxHp) * 100}%`;
+    dom.actHpText.textContent = u.downed ? `${curHp}/${maxHp} RES` : `${u.hp}/${u.maxHp}`;
     dom.actBlkFill.style.width = `${Math.min(100, (u.block / 35) * 100)}%`;
     dom.actBlkText.textContent = `${u.block}`;
     dom.actCtFill.style.width = `${Math.min(100, u.ct)}%`;
@@ -5148,10 +5561,12 @@
     dom.tgtJob.textContent = `${hoveredUnit.jobTitle}${hoveredUnit.boss ? ' ★' : ''}`;
     renderBuffPills(dom.tgtBuffs, hoveredUnit);
 
-    const hpPct = (hoveredUnit.hp / hoveredUnit.maxHp) * 100;
+    const curTgtHp = hoveredUnit.downed ? (hoveredUnit.downedHp || 0) : hoveredUnit.hp;
+    const maxTgtHp = hoveredUnit.downed ? (hoveredUnit.downedMaxHp || 1) : hoveredUnit.maxHp;
+    const hpPct = (curTgtHp / maxTgtHp) * 100;
     dom.tgtHpFill.style.width = `${hpPct}%`;
     dom.tgtHpPreview.style.width = `${hpPct}%`;
-    dom.tgtHpText.textContent = `${hoveredUnit.hp}/${hoveredUnit.maxHp}`;
+    dom.tgtHpText.textContent = hoveredUnit.downed ? `${curTgtHp}/${maxTgtHp} RES` : `${hoveredUnit.hp}/${hoveredUnit.maxHp}`;
     dom.tgtBlkFill.style.width = `${Math.min(100, (hoveredUnit.block / 35) * 100)}%`;
     dom.tgtBlkText.textContent = `${hoveredUnit.block}`;
 
@@ -5194,7 +5609,7 @@
     }
 
     const spec = getActionSpec(state.activeUnit, state.pendingAction);
-    if ((hoveredUnit.ko && spec.type !== 'revive') || (!hoveredUnit.ko && spec.type === 'revive')) {
+    if ((hoveredUnit.ko && spec.type !== 'revive') || (!hoveredUnit.ko && !hoveredUnit.downed && spec.type === 'revive')) {
       dom.forecastBox.classList.add('hidden');
       dom.forecastBox.classList.remove('lethal');
       dom.tgtHpPreview.classList.remove('lethal-preview');
@@ -5224,8 +5639,8 @@
       dom.fcLabel.textContent = 'DMG';
       dom.fcDmg.textContent = `${prev.amount}`;
       const netHpDmg = Math.max(0, prev.amount - hoveredUnit.block);
-      isLethal = hoveredUnit.hp - netHpDmg <= 0;
-      const remainPct = Math.max(0, ((hoveredUnit.hp - netHpDmg) / hoveredUnit.maxHp) * 100);
+      isLethal = curTgtHp - netHpDmg <= 0;
+      const remainPct = Math.max(0, ((curTgtHp - netHpDmg) / maxTgtHp) * 100);
       dom.tgtHpFill.style.width = `${remainPct}%`;
       dom.tgtHpPreview.style.width = `${hpPct}%`;
     }
@@ -5236,10 +5651,11 @@
     dom.fcTags.classList.add('forecast-tags-row');
     dom.fcTags.innerHTML = prev.tags
       .map((t) => {
-        const isWarn = t.includes('⚠') || t === 'LETHAL' || t.includes('UPHILL');
+        const isDownedVuln = t === 'DOWNED 1.5×';
+        const isWarn = isDownedVuln || t.includes('⚠') || t === 'LETHAL' || t.includes('UPHILL');
         const isCombo = t.includes('MELT') || t.includes('STEAM') || t.includes('ARC') || t.includes('SHATTER');
         const cls = isWarn ? 'ftag-warn danger' : isCombo ? 'ftag-combo' : 'ftag-buff';
-        return `<span class="fc-tag forecast-tag ${cls}">${escapeHtml(t)}</span>`;
+        return `<span class="fc-tag forecast-tag ${cls}${isDownedVuln ? ' downed-vuln' : ''}">${escapeHtml(t)}</span>`;
       })
       .join('');
   }
@@ -5669,6 +6085,15 @@
           }
         }
       }
+      // Volatile Downed Enemy Telegraphed Blast Diamond (moves live on knockback!)
+      if (bu.downed && !bu.ko && !bu.crystallized && bu.downedArchetype === 'volatile') {
+        const rad = bu.swellRadius || 1;
+        if (manhattan(x, y, bu.x, bu.y) <= rad) {
+          const vPulse = 0.3 + 0.22 * Math.sin(state.tick * 0.26);
+          fillQuad(quad, sx, sy, 0.07, `rgba(255, 84, 32, ${vPulse.toFixed(2)})`);
+          strokeQuad(quad, sx, sy, 0.07, '#ffae42');
+        }
+      }
     }
 
     if (tactLerp > 0.15) {
@@ -5985,11 +6410,49 @@
       const barW = 22;
       const bx = Math.round(sx - barW / 2);
       const by = Math.round(headTop - 7);
-      ctx.fillStyle = '#0b0e1a';
-      ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
-      ctx.fillStyle = u.team === 'player' ? '#49d17c' : '#ff5964';
-      const fillW = Math.max(1, Math.round((u.hp / u.maxHp) * barW));
-      ctx.fillRect(bx, by, fillW, 3);
+      if (u.downed) {
+        // Amber/crimson Downed Resolve bar
+        const dRatio = Math.max(0, Math.min(1, (u.downedHp || 0) / (u.downedMaxHp || 1)));
+        ctx.fillStyle = '#1a070c';
+        ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
+        ctx.fillStyle = dRatio > 0.4 ? '#ff9a2e' : '#ff3b5c';
+        ctx.fillRect(bx, by, Math.max(1, Math.round(dRatio * barW)), 3);
+
+        if (u.team === 'player') {
+          // 3 Success (emerald) + 3 Fail (crimson) Death Save pips
+          const ok = u.deathSaves?.ok || 0;
+          const fail = u.deathSaves?.fail || 0;
+          const pipY = by - 5;
+          const startX = Math.round(sx - 13);
+          for (let i = 0; i < 3; i++) {
+            ctx.fillStyle = i < ok ? '#49e68a' : 'rgba(180,255,210,0.22)';
+            ctx.fillRect(startX + i * 4, pipY, 3, 3);
+          }
+          for (let i = 0; i < 3; i++) {
+            ctx.fillStyle = i < fail ? '#ff4466' : 'rgba(255,120,140,0.22)';
+            ctx.fillRect(startX + 14 + i * 4, pipY, 3, 3);
+          }
+        } else {
+          const archTag =
+            u.downedArchetype === 'feral'
+              ? 'FURY'
+              : u.downedArchetype === 'siphon'
+              ? 'SIPHON'
+              : `SWELL R:${u.swellRadius || 1}`;
+          ctx.font = 'bold 7px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#090c17';
+          ctx.fillText(archTag, Math.round(sx + 1), by - 3);
+          ctx.fillStyle = u.downedArchetype === 'siphon' ? '#d99bff' : '#ffb84d';
+          ctx.fillText(archTag, Math.round(sx), by - 4);
+        }
+      } else {
+        ctx.fillStyle = '#0b0e1a';
+        ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
+        ctx.fillStyle = u.team === 'player' ? '#49d17c' : '#ff5964';
+        const fillW = Math.max(1, Math.round((u.hp / u.maxHp) * barW));
+        ctx.fillRect(bx, by, fillW, 3);
+      }
 
       if (u.parry > 0) {
         ctx.fillStyle = '#a8f0ff';
@@ -6638,6 +7101,22 @@
     dom.boonOverlay.classList.remove('hidden');
   }
 
+  function renderRunPartyStrip() {
+    if (!campaign || !Array.isArray(campaign.roster)) return '';
+    return `<div class="run-party-strip">${campaign.roster
+      .map((h) => {
+        const maxHp = computeHeroStats(h).hp;
+        const curHp = h.hpPersist ?? maxHp;
+        const lowCls = curHp <= Math.round(maxHp * 0.35) ? ' low-hp' : '';
+        return `<div class="run-party-chip${lowCls}">
+          <img class="run-party-crest" src="${getJobCrestPath(h.job)}" alt="" />
+          <strong>${escapeHtml(h.name)}</strong>
+          <span>HP ${curHp} / ${maxHp}</span>
+        </div>`;
+      })
+      .join('')}</div>`;
+  }
+
   function openRunMap() {
     dom.runOverlay.classList.remove('hidden');
 
@@ -6659,14 +7138,31 @@
       refreshHubUI();
     }
 
-    dom.runTrack.innerHTML = RUN_NODES.map(
-      (n, idx) => `
-      <div class="run-node ${idx === campaign.runNode ? 'current' : ''} ${idx < campaign.runNode ? 'done' : ''}">
-        <strong>${idx + 1}. ${escapeHtml(n.title)}</strong>
-        <div>${n.kind.toUpperCase()}</div>
-        <div style="color:var(--fft-muted);margin-top:3px;">${escapeHtml(n.desc)}</div>
-      </div>`
-    ).join('');
+    const TRAIL_COORDS = [
+      { x: 18, y: 76 },
+      { x: 35, y: 58 },
+      { x: 53, y: 47 },
+      { x: 70, y: 34 },
+      { x: 82, y: 20 },
+    ];
+    const trailSvgLines = RUN_NODES.slice(0, -1)
+      .map((_, idx) => {
+        const p1 = TRAIL_COORDS[idx] || { x: 18, y: 76 };
+        const p2 = TRAIL_COORDS[idx + 1] || { x: 82, y: 20 };
+        return idx < campaign.runNode
+          ? `<line class="map-trail-line done" x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="#e8be5d" stroke-width="0.95" stroke-linecap="round" />`
+          : `<line class="map-trail-line upcoming" x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="rgba(244, 229, 196, 0.78)" stroke-width="0.75" stroke-dasharray="2.2 1.8" stroke-linecap="round" />`;
+      })
+      .join('');
+    const trailPins = RUN_NODES.map((n, idx) => {
+      const pt = TRAIL_COORDS[idx] || { x: 18 + idx * 16, y: 76 - idx * 14 };
+      const stateCls = idx === campaign.runNode ? 'current' : idx < campaign.runNode ? 'done' : 'locked';
+      return `<div class="map-pin ${stateCls}" style="left:${pt.x}%;top:${pt.y}%;" title="${escapeHtml(n.title + ' — ' + n.desc)}">
+        <div class="map-pin-icon-wrap"><img class="map-pin-img" src="${getNodeMedallionPath(n)}" alt="" />${idx < campaign.runNode ? '<span class="map-pin-check">✓</span>' : ''}</div>
+        <div class="map-pin-label">${idx + 1}. ${escapeHtml(n.title)}</div>
+      </div>`;
+    }).join('');
+    dom.runTrack.innerHTML = `<svg class="map-trail-svg" viewBox="0 0 100 100" preserveAspectRatio="none">${trailSvgLines}</svg>${trailPins}`;
 
     if (!node) {
       meta.runsCleared = (meta.runsCleared || 0) + 1;
@@ -6705,12 +7201,14 @@
       return;
     }
 
+    const partyStripHtml = renderRunPartyStrip();
     const awakenBanner = awakenedNow
       ? '<div style="padding:7px 9px;margin-bottom:8px;background:rgba(62,96,178,0.45);border:1px solid #ffe45e;color:#ffe45e;font-weight:700;font-size:11px;">✦ RIDGE AWAKENING: Your warband reached the Upper Ridge! Base Energy permanently increased from 2 EN → 3 EN!</div>'
       : '';
 
     if (node.kind === 'branch' && Array.isArray(node.choices)) {
       dom.runNodePanel.innerHTML = `
+        ${partyStripHtml}
         ${awakenBanner}
         <h3 style="color:var(--fft-accent);margin-top:0;">◈ ${escapeHtml(node.title)} — Choose Your Route</h3>
         <p style="margin-top:0;color:var(--fft-muted);">${escapeHtml(node.desc)}</p>
@@ -6718,9 +7216,14 @@
           ${node.choices
             .map(
               (ch, ci) => `
-            <button class="branch-card ${ch.kind === 'elite' ? 'branch-elite' : ch.kind === 'event' ? 'branch-event' : ''}" data-branch-idx="${ci}">
-              <strong>${escapeHtml(ch.title)}</strong>
-              <span>${escapeHtml(ch.desc)}</span>
+            <button class="branch-card ${ch.kind === 'elite' ? 'branch-elite' : ch.kind === 'event' ? 'branch-event' : ch.kind === 'boss' ? 'branch-boss' : ''}" data-branch-idx="${ci}">
+              <img class="branch-node-icon" src="${getNodeMedallionPath(ch)}" alt="" />
+              <div class="branch-card-body">
+                <span class="wr-eyebrow">${escapeHtml(ch.kind.toUpperCase())}</span>
+                <strong>${escapeHtml(ch.title)}</strong>
+                <span>${escapeHtml(ch.desc)}</span>
+                <em class="branch-cta">March Here ›</em>
+              </div>
             </button>`
             )
             .join('')}
@@ -6745,7 +7248,7 @@
     } else if (node.kind === 'battle' || node.kind === 'elite' || node.kind === 'boss') {
       const boonBanner =
         campaign.runNode === 0 && campaign.openingBoonSummary
-          ? `<div style="padding:6px 9px;margin-bottom:8px;background:rgba(46,32,88,0.55);border:1px solid #d946ff;color:#f5b8ff;font-size:11px;font-weight:700;">✦ ${escapeHtml(campaign.openingBoonSummary)}</div>`
+          ? `<div class="run-boon-banner" style="padding:7px 11px;margin-bottom:8px;background:linear-gradient(180deg,#f3e5c3,#e5d1a3);border:1.5px solid #b88b3c;border-radius:4px;color:#3b2612;box-shadow:inset 0 1px 0 rgba(255,252,240,0.75),0 2px 6px rgba(0,0,0,0.28);font-size:11.5px;font-weight:700;">✦ ${escapeHtml(campaign.openingBoonSummary)}</div>`
           : '';
       const relicChips =
         campaign.runNode === 0 && (campaign.relics || []).length > 0
@@ -6791,11 +7294,17 @@
       }
 
       dom.runNodePanel.innerHTML = `
+        ${partyStripHtml}
         ${awakenBanner}
         ${boonBanner}
         ${relicChips}
-        <h3 style="color:var(--fft-accent);margin-top:0;">${escapeHtml(node.title)}</h3>
-        <p>${escapeHtml(node.desc)}</p>
+        <div class="run-battle-head" style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
+          <img class="run-battle-medallion" src="${getNodeMedallionPath(node)}" alt="" width="48" height="48" style="width:48px;height:48px;object-fit:contain;flex-shrink:0;" />
+          <div>
+            <h3 style="color:var(--fft-accent);margin:0;">${escapeHtml(node.title)}</h3>
+            <p style="margin:3px 0 0;">${escapeHtml(node.desc)}</p>
+          </div>
+        </div>
         <button id="btn-enter-battle" class="primary-btn">Deploy Squad (${campaign.baseEnergy || 2} EN) →</button>
         ${altarHtml}
       `;
@@ -6845,6 +7354,7 @@
   function renderMysteryEventNode() {
     const ev = MYSTERY_EVENTS[Math.floor(rand() * MYSTERY_EVENTS.length)];
     dom.runNodePanel.innerHTML = `
+      ${renderRunPartyStrip()}
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
         <span style="font-size:26px;">${ev.icon}</span>
         <div>
@@ -6934,6 +7444,7 @@
         }
 
         dom.runNodePanel.innerHTML = `
+          ${renderRunPartyStrip()}
           <h3 style="color:#00f0ff;margin-top:0;">✦ Outcome</h3>
           <p>${escapeHtml(outcome)}</p>
           <button id="btn-ev-continue" class="primary-btn">Advance Up Mount Varde →</button>
@@ -6978,6 +7489,7 @@
       : '';
 
     dom.runNodePanel.innerHTML = `
+      ${renderRunPartyStrip()}
       <h3 style="color:var(--fft-accent);margin-top:0;">✦ Hearth Shrine</h3>
       <p>The shelter fire restores your warband's vitality (+100% HP &amp; +20 Renown). Choose one free Card Upgrade (+):</p>
       <div style="margin-bottom:10px;">${heroRows}</div>
@@ -7052,6 +7564,7 @@
       .join(' ');
 
     dom.runNodePanel.innerHTML = `
+      ${renderRunPartyStrip()}
       <h3 style="color:var(--fft-accent);margin-top:0;">⛺ Mountain Outfitter — ${campaign.gil} Hacksilver</h3>
       <p>Stock up on flasks, upgrade a hero card (+), or remove a basic card to tighten merges.</p>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">${buyItemBtns}</div>
@@ -7578,6 +8091,10 @@
   function renderHeroShrineModal() {
     const shards = meta.aetherShards || 0;
     dom.shrineShardTotal.textContent = `Permanent Oathstones: ${shards} ◈ (Earned from every Battle, Elite, Boss & Daily Climb)`;
+    const oathPill = dom.shrineOverlay && dom.shrineOverlay.querySelector('.shrine-oath-pill');
+    if (oathPill) {
+      oathPill.textContent = `◈ ${shards} Permanent Oathstones`;
+    }
 
     const jobByHero = { p_vance: 'knight', p_lyra: 'archer', p_mordecai: 'blackmage', p_elara: 'whitemage' };
     dom.shrineHeroGrid.innerHTML = Object.values(MetaSystem.HERO_PASSIVES)
@@ -7598,7 +8115,8 @@
           <div class="shrine-card" style="--neon-c:${p.color};">
             <div class="shrine-card-head">
               ${renderPortraitImg(p.heroId, jobByHero[p.heroId] || 'squire', '', p.heroName)}
-              <div>
+              <img class="shrine-crest-icon" src="${getJobCrestPath(jobByHero[p.heroId] || 'squire')}" alt="" />
+              <div style="flex:1;min-width:0;">
                 <strong style="color:${p.color};font-size:13px;">${escapeHtml(p.heroName)} — ${escapeHtml(p.name)}</strong>
                 <div style="font-size:10px;color:var(--fft-muted);">"${escapeHtml(p.tagline)}" • Current: Tier ${curTier === 3 ? 'III' : curTier === 2 ? 'II' : 'I'}</div>
               </div>
@@ -7704,6 +8222,220 @@
     dom.partyOverlay.classList.add('hidden');
   }
 
+  function switchPartyTab(tabName) {
+    SFX.cursor();
+    state.partyModal.tab = tabName;
+    document.querySelectorAll('.tab-btn').forEach((tb) => {
+      tb.classList.toggle('active', tb.dataset.tab === tabName);
+    });
+    renderPartyModal();
+  }
+
+  function getUnitDisplayStats(ent, hero, inBattle) {
+    if (inBattle) {
+      return {
+        hp: ent.maxHp,
+        hpCur: ent.hp,
+        hpText: `${ent.hp}/${ent.maxHp}`,
+        blk: ent.block || 0,
+        atk: ent.atk,
+        mag: ent.mag,
+        def: ent.def,
+        spd: ent.spd,
+        move: ent.move,
+        jump: ent.jump || 2,
+        range: ent.rangeMin === ent.rangeMax ? `${ent.rangeMax}` : `${ent.rangeMin}-${ent.rangeMax}`,
+      };
+    }
+    const s = computeHeroStats(hero);
+    const curHp = hero.hpPersist ?? s.hp;
+    return {
+      hp: s.hp,
+      hpCur: curHp,
+      hpText: `${curHp}/${s.hp}`,
+      blk: 0,
+      atk: s.atk,
+      mag: s.mag,
+      def: s.def,
+      spd: s.spd,
+      move: s.move,
+      jump: s.jump || 2,
+      range: s.rangeMin === s.rangeMax ? `${s.rangeMax}` : `${s.rangeMin}-${s.rangeMax}`,
+    };
+  }
+
+  function getHeroCardPool(hero) {
+    const curJob = JOBS[hero.job] || {};
+    const curSubJob = hero.subJob || hero.crossJob || '';
+    const unlockedFromNodes = Object.keys(hero.unlockedNodes || {})
+      .filter((k) => hero.unlockedNodes[k])
+      .map((k) => k.split(':')[1])
+      .filter(Boolean);
+    const deckIds = (hero.deck || []).map((c) => c.cardId);
+    return [
+      ...new Set([
+        ...(curJob.skills || []),
+        ...(curJob.starterDeck || []),
+        ...(curJob.parentJob && JOBS[curJob.parentJob]
+          ? [...(JOBS[curJob.parentJob].skills || []), ...(JOBS[curJob.parentJob].starterDeck || [])]
+          : []),
+        ...(curSubJob && JOBS[curSubJob] ? [...(JOBS[curSubJob].skills || []), ...(JOBS[curSubJob].starterDeck || [])] : []),
+        ...unlockedFromNodes,
+        ...deckIds,
+      ]),
+    ].filter((cid) => !!CARDS[cid]);
+  }
+
+  function buildStatBarsHtml(stats, previewStats = null) {
+    const rows = [
+      { key: 'hp', label: 'HP', max: 220, val: stats.hp, disp: stats.hpText || String(stats.hp) },
+      { key: 'atk', label: 'ATK', max: 55, val: stats.atk, disp: String(stats.atk) },
+      { key: 'mag', label: 'MAG', max: 55, val: stats.mag, disp: String(stats.mag) },
+      { key: 'def', label: 'DEF', max: 35, val: stats.def, disp: String(stats.def) },
+      { key: 'spd', label: 'SPD', max: 20, val: stats.spd, disp: String(stats.spd) },
+      { key: 'move', label: 'MOVE', max: 6, val: stats.move, disp: String(stats.move) },
+    ];
+    return rows
+      .map((r) => {
+        const baseVal = Number(r.val) || 0;
+        const nextVal = previewStats && previewStats[r.key] != null ? Number(previewStats[r.key]) : baseVal;
+        const delta = nextVal - baseVal;
+        const pct = Math.max(4, Math.min(100, Math.round((nextVal / r.max) * 100)));
+        const deltaHtml =
+          delta > 0
+            ? `<span class="wr-stat-delta pos">+${delta}</span>`
+            : delta < 0
+            ? `<span class="wr-stat-delta neg">${delta}</span>`
+            : '';
+        const dispText = delta !== 0 ? `${nextVal}` : r.disp;
+        return `
+          <div class="wr-stat-row" data-stat="${r.key}">
+            <span class="wr-stat-label">${r.label}</span>
+            <div class="wr-stat-track">
+              <div class="wr-stat-fill wr-fill-${r.key} ${delta > 0 ? 'pos' : delta < 0 ? 'neg' : ''}" style="width:${pct}%"></div>
+            </div>
+            <span class="wr-stat-val">${escapeHtml(dispText)}${deltaHtml}</span>
+          </div>`;
+      })
+      .join('');
+  }
+
+  function buildHeroStageHtml(ent, hero, stats, inBattle, previewStats = null) {
+    const statusJobId = hero ? hero.job : ent.job;
+    const jobDef = JOBS[statusJobId] || { name: inBattle ? ent.jobTitle : statusJobId, quadrants: ['Tactical'] };
+    const quadLabel = (jobDef.quadrants && jobDef.quadrants.length ? jobDef.quadrants : ['Tactical'])
+      .map((q) => q.charAt(0).toUpperCase() + q.slice(1))
+      .join(' / ');
+    const subMeta = hero
+      ? `Lv.${hero.level} · Jump ${stats.jump || 2} · Range ${stats.range || 1}`
+      : `Field Unit · Jump ${stats.jump || 2} · Range ${stats.range || 1}`;
+    const renownBadge = hero ? `${hero.jp} RN` : inBattle && ent.team === 'enemy' ? 'ENEMY' : `BLK ${stats.blk || 0}`;
+    const passiveBox =
+      inBattle && ent.team === 'enemy' && ent.passive && ENEMY_PASSIVES[ent.passive]
+        ? `<div class="passive-readout">PASSIVE: <b>${escapeHtml(ENEMY_PASSIVES[ent.passive].name)}</b> — ${escapeHtml(ENEMY_PASSIVES[ent.passive].desc)}</div>`
+        : '';
+    const battleExtras =
+      inBattle && ent.team === 'enemy' && ent.intent
+        ? `${passiveBox}<div class="intent-readout">INTENT: <b>${escapeHtml(ent.intent.skillName)}</b> → ${escapeHtml(ent.intent.targetName)}</div>`
+        : passiveBox;
+
+    return `
+      <aside class="wr-hero-stage">
+        <div class="wr-hero-head">
+          <div class="wr-hero-identity">
+            <h3 class="wr-hero-name">${escapeHtml(ent.name)}</h3>
+            <div class="wr-hero-job-line">
+              <img class="job-crest-icon" src="${getJobCrestPath(statusJobId)}" alt="" />
+              <span>${escapeHtml(jobDef.name)} · ${escapeHtml(quadLabel)}</span>
+            </div>
+            <div class="wr-hero-sub">${escapeHtml(subMeta)}</div>
+          </div>
+          <div class="wr-hero-rn">${escapeHtml(renownBadge)}</div>
+        </div>
+        <div class="wr-pedestal-stage">
+          <img class="wr-pedestal-img" src="./assets/ui/char_pedestal.png" alt="" />
+          <canvas class="wr-hero-sprite-canvas" width="112" height="112"></canvas>
+          <button class="wr-rotate-btn" type="button" title="Rotate Hero (↻)">↻</button>
+        </div>
+        <div class="wr-stat-bars">
+          ${buildStatBarsHtml(stats, previewStats)}
+        </div>
+        ${battleExtras}
+      </aside>`;
+  }
+
+  function bindHeroStage(root, statusJobId, ent) {
+    if (!root) return;
+    const stageCanvas = root.querySelector('.wr-hero-sprite-canvas');
+    const rotateBtn = root.querySelector('.wr-rotate-btn');
+    const isEnemy = !!(ent && ent.team === 'enemy');
+
+    const drawStageSprite = (attempt = 0) => {
+      if (!stageCanvas || !stageCanvas.isConnected || !window.Sprites) return;
+      const ctx = stageCanvas.getContext('2d');
+      if (!ctx) return;
+      const dir = ((state.partyModal.previewDir || 0) % 4 + 4) % 4;
+      // 0 = SW (front), 1 = SE (front flipX), 2 = NW (back), 3 = NE (back flipX)
+      const isRear = dir === 2 || dir === 3;
+      const flipX = dir === 1 || dir === 3;
+      const probe = window.Sprites.battlePose
+        ? window.Sprites.battlePose({ job: statusJobId, team: isEnemy ? 'enemy' : 'player', drawX: 0, drawY: 0 }, dir, 0)
+        : null;
+      const spr = probe
+        ? window.Sprites.getSprite(statusJobId, isRear ? 'atlas3' : 'atlas0', flipX)
+        : window.Sprites.getSprite(statusJobId, isRear ? 'back0' : 'front0', flipX);
+      if (spr) {
+        ctx.clearRect(0, 0, stageCanvas.width, stageCanvas.height);
+        ctx.imageSmoothingEnabled = false;
+        const sw = spr.width || 64;
+        const sh = spr.height || 64;
+        const targetH = Math.min(stageCanvas.height - 6, 98);
+        const scale = Math.min((stageCanvas.width - 8) / sw, targetH / sh);
+        const dw = Math.round(sw * scale);
+        const dh = Math.round(sh * scale);
+        const dx = Math.round((stageCanvas.width - dw) / 2);
+        const footRatio = spr.footY && sh ? spr.footY / sh : 0.92;
+        const dy = Math.round(stageCanvas.height - 6 - dh * footRatio);
+        ctx.drawImage(spr, 0, 0, sw, sh, dx, dy, dw, dh);
+      }
+      if (!probe && attempt < 3) {
+        setTimeout(() => drawStageSprite(attempt + 1), attempt === 0 ? 140 : 320);
+      }
+    };
+
+    drawStageSprite(0);
+
+    if (rotateBtn) {
+      rotateBtn.addEventListener('click', () => {
+        SFX.cursor();
+        state.partyModal.previewDir = ((state.partyModal.previewDir || 0) + 1) % 4;
+        drawStageSprite(0);
+      });
+    }
+  }
+
+  function bindJumpTabLinks(root) {
+    if (!root) return;
+    root.querySelectorAll('[data-jump-tab]').forEach((el) => {
+      const go = () => {
+        const targetTab = el.dataset.jumpTab;
+        if (el.dataset.equipSlot) {
+          state.partyModal.equipSlot = el.dataset.equipSlot;
+        }
+        if (targetTab) switchPartyTab(targetTab);
+      };
+      el.addEventListener('click', go);
+      if (el.tagName !== 'BUTTON') {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            go();
+          }
+        });
+      }
+    });
+  }
+
   function renderPartyModal() {
     const inBattle = !!state.stage && state.mode !== 'ended';
     const entities = inBattle ? state.units.filter((u) => !u.crystallized) : campaign.roster;
@@ -7729,6 +8461,7 @@
       btn.addEventListener('click', () => {
         SFX.cursor();
         state.partyModal.selectedId = btn.dataset.eid;
+        state.partyModal.learnJobId = null;
         renderPartyModal();
       });
     });
@@ -7740,143 +8473,186 @@
     const selected = entities.find((e) => e.id === state.partyModal.selectedId) || entities[0];
     if (!selected) return;
 
-    if (state.partyModal.tab === 'status') renderStatusTab(selected, inBattle);
-    else if (state.partyModal.tab === 'jobs') renderJobsDeckTab(selected, inBattle);
+    const tab = state.partyModal.tab;
+    if (tab === 'status') renderStatusTab(selected, inBattle);
+    else if (tab === 'jobs') renderJobsDeckTab(selected, inBattle);
+    else if (tab === 'learn') renderLearnSkillsTab(selected, inBattle);
+    else if (tab === 'equipment') renderEquipmentTab(selected, inBattle);
+    else if (tab === 'equipSkills') renderEquipSkillsTab(selected, inBattle);
+    else if (tab === 'deck') renderDeckBuilderTab(selected, inBattle);
     else renderInventoryTab();
   }
 
   function renderStatusTab(ent, inBattle) {
     const hero = inBattle ? ent.heroRef : ent;
-    const stats = inBattle
-      ? {
-          hp: `${ent.hp}/${ent.maxHp}`,
-          blk: ent.block,
-          atk: ent.atk,
-          mag: ent.mag,
-          def: ent.def,
-          spd: ent.spd,
-          move: ent.move,
-          jump: ent.jump,
-          range: `${ent.rangeMin}-${ent.rangeMax}`,
-        }
-      : (() => {
-          const s = computeHeroStats(hero);
-          return {
-            hp: `${hero.hpPersist ?? s.hp}/${s.hp}`,
-            blk: 0,
-            atk: s.atk,
-            mag: s.mag,
-            def: s.def,
-            spd: s.spd,
-            move: s.move,
-            jump: s.jump,
-            range: `${s.rangeMin}-${s.rangeMax}`,
-          };
-        })();
-
-    let equipHtml = '<div class="bag-item-desc">Enemy units use fixed battlefield gear.</div>';
-    if (hero) {
-      const slots = ['weapon', 'armor', 'accessory'];
-      const allPool = [...new Set([...Object.values(hero.equip), ...campaign.ownedGear])].filter(Boolean);
-      equipHtml = slots
-        .map((slot) => {
-          const curId = hero.equip[slot];
-          const iconTag = curId ? `<img class="spoil-icon-img" src="${getItemIconPath(curId)}" alt="" style="width:28px;height:28px;" />` : '';
-          if (inBattle) {
-            const eq = curId ? EQUIPMENT[curId] : null;
-            return `<div class="equip-slot">${iconTag}<label>${slot}</label><div>${eq ? `${eq.name} (${eq.desc})` : 'None'}</div></div>`;
-          }
-          const options = allPool
-            .filter((gid) => EQUIPMENT[gid] && EQUIPMENT[gid].slot === slot)
-            .map((gid) => {
-              const eq = EQUIPMENT[gid];
-              const used = campaign.roster.some((o) => o !== hero && o.equip[slot] === gid);
-              return `<option value="${gid}" ${gid === curId ? 'selected' : ''}>${eq.name} (${eq.desc})${used ? ' [In Use]' : ''}</option>`;
-            })
-            .join('');
-          return `<div class="equip-slot">${iconTag}<label>${slot}</label><select data-slot="${slot}"><option value="">— Unequipped —</option>${options}</select></div>`;
-        })
-        .join('');
-    }
-
-    const passiveBox = inBattle && ent.team === 'enemy' && ent.passive && ENEMY_PASSIVES[ent.passive]
-      ? `<div class="passive-readout">PASSIVE: <b>${escapeHtml(ENEMY_PASSIVES[ent.passive].name)}</b> — ${escapeHtml(ENEMY_PASSIVES[ent.passive].desc)}</div>`
-      : '';
-    const battleExtras = inBattle && ent.team === 'enemy' && ent.intent
-      ? `${passiveBox}<div class="intent-readout">INTENT: <b>${escapeHtml(ent.intent.skillName)}</b> → ${escapeHtml(ent.intent.targetName)}</div>`
-      : '';
-    const lvInfo = hero
-      ? `<div><span>Level</span><b>${hero.level} (${hero.exp}/100)</b></div><div><span>Renown / Silver</span><b>${hero.jp} RN / ${campaign.gil} Ag</b></div>`
-      : '';
-
+    const stats = getUnitDisplayStats(ent, hero, inBattle);
     const statusJobId = hero ? hero.job : ent.job;
+    const jobDef = JOBS[statusJobId] || null;
+    const jobTitle = inBattle ? ent.jobTitle : jobDef ? jobDef.name : statusJobId;
+    const subJobId = hero ? hero.subJob || hero.crossJob || '' : '';
+    const subJobDef = subJobId && JOBS[subJobId] ? JOBS[subJobId] : null;
+    const deck = hero ? hero.deck || [] : ent.hand || [];
+
+    let atkCount = 0;
+    let defCount = 0;
+    let utilCount = 0;
+    deck.forEach((inst) => {
+      const cardDef = CARDS[inst.cardId];
+      const cat = cardDef ? cardDef.category : '';
+      if (cat === 'attack') atkCount++;
+      else if (cat === 'defend') defCount++;
+      else utilCount++;
+    });
+    const deckTotal = Math.max(1, deck.length);
+    const atkPct = Math.round((atkCount / deckTotal) * 100);
+    const defPct = Math.round((defCount / deckTotal) * 100);
+    const utilPct = Math.max(0, 100 - atkPct - defPct);
+
+    const lastStandNote = isTankDownedJob(statusJobId)
+      ? 'Unbroken 65% Resolve'
+      : isPartingShotJob(statusJobId)
+      ? 'Parting Shot 0.75×'
+      : 'Utility/Crawl + BG3 Death Saves';
+
+    const passive = hero ? jobDef?.jpPassive || null : null;
+    const hasPassive = !!(hero && passive && heroHasPassive(hero, passive.id));
+    const passiveName = hero
+      ? passive?.name || 'Class Passive'
+      : ent.passive && ENEMY_PASSIVES[ent.passive]
+      ? ENEMY_PASSIVES[ent.passive].name
+      : 'Battlefield Instinct';
+    const passiveDesc = hero
+      ? passive?.desc || 'Unlock in Learn Skills to activate this Oathstone.'
+      : ent.passive && ENEMY_PASSIVES[ent.passive]
+      ? ENEMY_PASSIVES[ent.passive].desc
+      : 'Standard enemy combatant';
+
+    const canJump = !!hero;
+    const slotDefs = [
+      { key: 'weapon', label: 'WEAPON' },
+      { key: 'armor', label: 'ARMOR' },
+      { key: 'accessory', label: 'RELIC' },
+    ];
+    const equipCardsHtml = hero
+      ? slotDefs
+          .map((s) => {
+            const curId = hero.equip[s.key];
+            const eq = curId ? EQUIPMENT[curId] : null;
+            return `
+              <div class="wr-parchment-card wr-equip-mini-card clickable" data-jump-tab="equipment" data-equip-slot="${s.key}" role="button" tabindex="0">
+                <div class="wr-card-kicker">${s.label}</div>
+                <div class="wr-equip-mini-body">
+                  ${curId ? `<img class="spoil-icon-img" src="${getItemIconPath(curId)}" alt="" />` : '<span class="wr-empty-slot-dot">—</span>'}
+                  <div>
+                    <div class="wr-card-title">${escapeHtml(eq ? eq.name : 'Empty')}</div>
+                    <div class="wr-card-sub">${escapeHtml(eq ? eq.desc : 'Click to equip')}</div>
+                  </div>
+                </div>
+              </div>`;
+          })
+          .join('')
+      : '<div class="wr-parchment-card"><div class="wr-card-sub">Enemy units use fixed battlefield gear.</div></div>';
+
     dom.partyTabContent.innerHTML = `
-      <div class="status-grid">
-        <div class="status-panel">
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-            <div class="portrait-medallion">
-              ${renderPortraitImg(ent, statusJobId, 'portrait-art', ent.name)}
-              <img class="portrait-frame-overlay" src="./assets/ui/portrait_frame.png" alt="" />
+      <div class="wr-navy-workspace">
+        ${buildHeroStageHtml(ent, hero, stats, inBattle)}
+        <div class="wr-detail-pane">
+          <div class="wr-parchment-card ${canJump ? 'clickable' : ''}" ${canJump ? 'data-jump-tab="jobs" role="button" tabindex="0"' : ''}>
+            <img class="wr-seal-icon" src="./assets/ui/seals/seal_primary.png" alt="" />
+            <div class="wr-card-body">
+              <div class="wr-card-kicker">PRIMARY JOB</div>
+              <div class="wr-card-title">${escapeHtml(jobTitle)}</div>
+              <div class="wr-card-sub">HP ${stats.hp} · ATK ${stats.atk} · MAG ${stats.mag} · DEF ${stats.def} · SPD ${stats.spd}</div>
+              <div class="wr-card-meta">🔥 Burn: ${escapeHtml(jobDef?.burn?.label || '+2 Move & +5 Block')} · ⚠ Downfall: ${escapeHtml(jobDef?.downfall?.name || 'None')}</div>
             </div>
-            <img class="job-crest-icon" src="${getJobCrestPath(statusJobId)}" alt="" />
-            <h3 style="margin:0;">${escapeHtml(ent.name)} — ${escapeHtml(inBattle ? ent.jobTitle : JOBS[hero.job].name)}</h3>
+            ${canJump ? '<span class="wr-card-cta">Job tree ›</span>' : ''}
           </div>
-          <div class="stat-table">
-            ${lvInfo}
-            <div><span>HP</span><b>${stats.hp}</b></div>
-            <div><span>BLOCK</span><b>${stats.blk}</b></div>
-            <div><span>ATK</span><b>${stats.atk}</b></div>
-            <div><span>MAG</span><b>${stats.mag}</b></div>
-            <div><span>DEF</span><b>${stats.def}</b></div>
-            <div><span>SPD</span><b>${stats.spd}</b></div>
-            <div><span>MOVE</span><b>${stats.move}</b></div>
-            <div><span>JUMP</span><b>${stats.jump}</b></div>
-            <div><span>RANGE</span><b>${stats.range}</b></div>
-            <div><span>JOB</span><b>${escapeHtml(inBattle ? ent.jobTitle : JOBS[hero.job].name)}</b></div>
+
+          <div class="wr-parchment-card ${canJump ? 'clickable' : ''}" ${canJump ? 'data-jump-tab="jobs" role="button" tabindex="0"' : ''}>
+            <img class="wr-seal-icon ${subJobDef ? '' : 'dimmed'}" src="./assets/ui/seals/seal_secondary.png" alt="" style="${subJobDef ? '' : 'opacity:0.42;filter:grayscale(0.6);'}" />
+            <div class="wr-card-body">
+              <div class="wr-card-kicker">SECONDARY JOB · CROSS-JOB PRISM</div>
+              <div class="wr-card-title">${escapeHtml(subJobDef ? subJobDef.name : 'Choose a job')}</div>
+              <div class="wr-card-sub">${
+                subJobDef
+                  ? `Cross-Job active · ${(subJobDef.quadrants || []).join(' / ').toUpperCase()} · Blends 2 signature cards`
+                  : 'Equip a Secondary Cross-Job to unlock Cross-Card Drag-to-Fuse combos'
+              }</div>
+            </div>
+            ${canJump ? '<span class="wr-card-cta">Assign ›</span>' : ''}
           </div>
-          ${battleExtras}
-        </div>
-        <div class="status-panel">
-          <h3>Equipped Gear</h3>
-          ${equipHtml}
+
+          <div class="wr-parchment-card ${canJump ? 'clickable' : ''}" ${canJump ? 'data-jump-tab="learn" role="button" tabindex="0"' : ''}>
+            <img class="wr-seal-icon" src="./assets/ui/seals/seal_passive.png" alt="" />
+            <div class="wr-card-body">
+              <div class="wr-card-kicker">PASSIVE / OATHSTONE I</div>
+              <div class="wr-card-title">
+                ${escapeHtml(passiveName)}
+                ${hero ? `<span class="wr-status-pill ${hasPassive ? 'learned' : 'unlearned'}">${hasPassive ? 'Learned' : 'Unlearned'}</span>` : ''}
+              </div>
+              <div class="wr-card-sub">${escapeHtml(passiveDesc)}</div>
+              <div class="wr-card-meta">Last stand · ${escapeHtml(lastStandNote)}</div>
+            </div>
+            ${canJump ? '<span class="wr-card-cta">Learn ›</span>' : ''}
+          </div>
+
+          <div class="wr-section-label">EQUIPMENT</div>
+          <div class="wr-equip-trio">
+            ${equipCardsHtml}
+          </div>
+
+          <div class="wr-parchment-card wr-deck-summary-card">
+            <div class="wr-card-body" style="width:100%;">
+              <div class="wr-deck-summary-head">
+                <div class="wr-card-kicker">WARBAND DECK · ${deck.length}/12 · MIN 8</div>
+                ${canJump ? '<button class="wr-crimson-btn" type="button" data-jump-tab="deck">Edit deck ›</button>' : ''}
+              </div>
+              <div class="wr-ratio-bar" aria-label="Deck category ratio">
+                <span class="wr-ratio-seg atk" style="width:${atkPct}%"></span>
+                <span class="wr-ratio-seg def" style="width:${defPct}%"></span>
+                <span class="wr-ratio-seg util" style="width:${utilPct}%"></span>
+              </div>
+              <div class="wr-ratio-legend">
+                <span class="atk">ATK ${atkCount}</span> · <span class="def">DEF ${defCount}</span> · <span class="util">UTIL ${utilCount}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     `;
 
-    if (hero && !inBattle) {
-      dom.partyTabContent.querySelectorAll('select[data-slot]').forEach((sel) => {
-        sel.addEventListener('change', () => {
-          const slot = sel.dataset.slot;
-          const newGear = sel.value || null;
-          if (newGear) {
-            const prevOwner = campaign.roster.find((h) => h !== hero && h.equip[slot] === newGear);
-            if (prevOwner) prevOwner.equip[slot] = hero.equip[slot];
-          }
-          hero.equip[slot] = newGear;
-          SFX.confirm();
-          renderPartyModal();
-        });
-      });
-    }
+    bindHeroStage(dom.partyTabContent, statusJobId, ent);
+    bindJumpTabLinks(dom.partyTabContent);
   }
 
   function renderJobsDeckTab(ent, inBattle) {
     const hero = inBattle ? ent.heroRef : ent;
+    const stats = getUnitDisplayStats(ent, hero, inBattle);
+    const statusJobId = hero ? hero.job : ent.job;
+
     if (!hero) {
       const handRows = (ent.hand || [])
         .map((inst) => {
           const c = resolveCard(inst);
-          return c ? `<div class="skill-learn-row"><div><strong>${c.stars} ${escapeHtml(c.displayName)}</strong> (${c.cost} EN)<div class="skill-desc">${escapeHtml(c.desc)}</div></div></div>` : '';
+          return c
+            ? `<div class="wr-navy-card-row"><div><strong>${c.stars} ${escapeHtml(c.displayName)}</strong> (${c.cost} EN)<div class="skill-desc">${escapeHtml(c.desc)}</div></div></div>`
+            : '';
         })
         .join('');
-      const passiveHtml = ent.passive && ENEMY_PASSIVES[ent.passive]
-        ? `<div class="passive-readout" style="margin-bottom:8px;">PASSIVE: <b>${escapeHtml(ENEMY_PASSIVES[ent.passive].name)}</b> — ${escapeHtml(ENEMY_PASSIVES[ent.passive].desc)}</div>`
-        : '';
-      dom.partyTabContent.innerHTML = `<div class="status-panel"><h3>Enemy Hand &amp; Passive</h3>${passiveHtml}${handRows || 'No cards in hand'}</div>`;
+      dom.partyTabContent.innerHTML = `
+        <div class="wr-navy-workspace">
+          ${buildHeroStageHtml(ent, null, stats, inBattle)}
+          <div class="wr-detail-pane">
+            <div class="wr-pane-head"><h3>Enemy Hand &amp; Tactics</h3><span>Read-Only</span></div>
+            ${handRows || '<div class="wr-card-sub">No cards in hand.</div>'}
+          </div>
+        </div>`;
+      bindHeroStage(dom.partyTabContent, statusJobId, ent);
       return;
     }
 
     const curJob = JOBS[hero.job];
+    const curSubJob = hero.subJob || hero.crossJob || '';
     const qCounts = meta.quadrantCounts || {};
     const allUnlocked = Object.values(JOBS).every((j) => isJobUnlocked(j.id));
 
@@ -7891,15 +8667,26 @@
           : !unlocked && j.unlockReq
           ? 'Lock: ' + Object.entries(j.unlockReq).map(([q, n]) => `${qCounts[q] || 0}/${n} ${qNameMap[q] || q}`).join(', ')
           : qTags;
-      const mastered = !!(j.passive && (hero.unlockedPassives || []).includes(j.passive.id));
+      const mastered = !!(j.jpPassive && heroHasPassive(hero, j.jpPassive.id));
+      const isPrimary = hero.job === j.id;
+      const isSecondary = curSubJob === j.id;
+      const sealSrc = isPrimary
+        ? './assets/ui/seals/seal_primary.png'
+        : isSecondary
+        ? './assets/ui/seals/seal_secondary.png'
+        : !unlocked
+        ? './assets/ui/seals/seal_locked.png'
+        : '';
+      const sealAlt = isPrimary ? 'Primary Job' : isSecondary ? 'Secondary Job' : !unlocked ? 'Locked' : '';
       return `
-        <button class="job-card ${hero.job === j.id ? 'current' : ''} ${unlocked ? '' : 'locked'}" data-job="${j.id}" ${inBattle || !unlocked ? 'disabled' : ''}>
-          <img class="job-crest-icon" src="${getJobCrestPath(j.id)}" alt="${j.name}" />
+        <button class="job-card ${isPrimary ? 'current' : ''} ${isSecondary ? 'subjob' : ''} ${unlocked ? '' : 'locked'}" data-job="${j.id}" ${inBattle || !unlocked ? 'disabled' : ''}>
+          <img class="job-crest-icon" src="${getJobCrestPath(j.id)}" alt="${escapeHtml(j.name)}" />
           <div>
-            <strong>${unlocked ? '' : '🔒 '}${j.name}</strong>
+            <strong>${unlocked ? '' : '🔒 '}${escapeHtml(j.name)}</strong>
             <span>${escapeHtml(reqStr)}</span>
           </div>
-          ${mastered ? '<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="Mastered" />' : ''}
+          ${sealSrc ? `<img class="job-seal-badge" src="${sealSrc}" alt="${sealAlt}" />` : ''}
+          ${mastered && !sealSrc ? '<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="Mastered" />' : ''}
         </button>`;
     };
 
@@ -7937,167 +8724,96 @@
         </div>
       </div>`;
 
-    const passive = curJob.jpPassive;
-    const hasPassive = passive && heroHasPassive(hero, passive.id);
-    if (!hero.unlockedNodes) hero.unlockedNodes = {};
-    const curSubJob = hero.subJob || hero.crossJob || '';
     const crossOptions = Object.values(JOBS)
       .filter((j) => j.id !== hero.job && isJobUnlocked(j.id))
-      .map((j) => `<option value="${j.id}" ${curSubJob === j.id ? 'selected' : ''}>${j.name} (${(j.quadrants || []).join('/')})</option>`)
+      .map((j) => `<option value="${j.id}" ${curSubJob === j.id ? 'selected' : ''}>${escapeHtml(j.name)} (${(j.quadrants || []).join('/')})</option>`)
       .join('');
 
-    // Visual Job Skill Tree (3 skill nodes + Passive capstone with live ★→★★→★★★ Fusion Preview)
-    const nodeCosts = [25, 35, 45];
-    const skillNodesHtml = (curJob.skills || [])
-      .slice(0, 3)
-      .map((cid, nIdx) => {
-        const cardBase = CARDS[cid];
-        if (!cardBase) return '';
-        const nodeKey = `${curJob.id}:${cid}`;
-        const isUnlocked = !!hero.unlockedNodes[nodeKey];
-        const cost = nodeCosts[nIdx] || 35;
-        const r1 = cardBase.ranks[0];
-        const r2 = cardBase.ranks[1] || r1;
-        const r3 = cardBase.ranks[2] || r2;
-        const fmtTier = (r, stars) =>
-          `${stars} ${r.name}${r.power ? ` (${Math.round(r.power * 100)}%)` : r.block ? ` (+${r.block} BLK)` : ''}${r.aoe ? ' AoE' : ''}`;
-        return `
-          <div class="skill-node ${isUnlocked ? 'unlocked mastered' : ''}">
-            <div class="skill-node-head">
-              <strong>${escapeHtml(r1.name)}</strong>
-              ${isUnlocked ? '<img class="wax-seal-stamp" src="./assets/ui/wax_seal.png" alt="Mastered" style="width:24px;height:24px;" />' : `<span class="skill-cost">${cost} RN</span>`}
-            </div>
-            <div class="fusion-preview-strip">
-              <span>${escapeHtml(fmtTier(r1, '★'))}</span> → <span>${escapeHtml(fmtTier(r2, '★★'))}</span> → <span>${escapeHtml(fmtTier(r3, '★★★'))}</span>
-            </div>
-            ${
-              isUnlocked
-                ? '<div class="skill-node-status">✓ MASTERED (+2 in Deck)</div>'
-                : `<button class="primary-btn" data-unlock-node="${nodeKey}" data-node-cid="${cid}" data-node-cost="${cost}" ${inBattle || hero.jp < cost ? 'disabled' : ''}>Unlock (+2 Cards • ${cost} RN)</button>`
-            }
-          </div>`;
-      })
-      .join('<div class="skill-node-connector" aria-hidden="true">→</div>');
-
-    const deckRows = hero.deck
-      .map((inst, idx) => {
-        const c = resolveCard(inst);
-        if (!c) return '';
-        const base = CARDS[inst.cardId];
-        const evo = base ? `${base.ranks[0].name} → ${base.ranks[1].name} → ${base.ranks[2].name}` : '';
-        return `
-          <div class="skill-learn-row">
-            <div>
-              <strong style="color:${c.upgraded ? '#7effaa' : '#fff'}">${escapeHtml(c.displayName)}</strong>
-              <span class="skill-cost">(${c.cost} EN • ${c.category})</span>
-              <div class="skill-desc">${escapeHtml(c.desc)}</div>
-              <div class="skill-desc" style="color:#ffd859;">Merge Path: ${escapeHtml(evo)}</div>
-            </div>
-            <div style="display:flex;gap:4px;align-items:center;">
-              ${
-                c.upgraded
-                  ? '<span style="color:#7effaa;font-weight:700;font-size:11px;">MAX +</span>'
-                  : `<button data-upg-idx="${idx}" ${hero.jp < 30 ? 'disabled' : ''}>Forge + (30 RN)</button>`
-              }
-              ${!inBattle ? `<button class="deck-qty-btn" data-rem-idx="${idx}" ${hero.deck.length <= 8 ? 'disabled' : ''} title="Remove from deck (Min 8)">−</button>` : ''}
-            </div>
-          </div>`;
-      })
-      .join('');
-
-    // Available Class Card Pool for Per-Hero Deck Editor (Current Job + Parent Job + Sub-Job)
-    const poolIds = [
-      ...new Set([
-        ...(curJob.skills || []),
-        ...(curJob.starterDeck || []),
-        ...(curJob.parentJob && JOBS[curJob.parentJob] ? [...(JOBS[curJob.parentJob].skills || []), ...(JOBS[curJob.parentJob].starterDeck || [])] : []),
-        ...(curSubJob && JOBS[curSubJob] ? JOBS[curSubJob].skills || [] : []),
-      ]),
-    ].filter((cid) => !!CARDS[cid]);
-
-    const poolCardsHtml = !inBattle
-      ? poolIds
-          .map((cid) => {
-            const base = CARDS[cid];
-            const r1 = base.ranks[0];
-            const copies = hero.deck.filter((c) => c.cardId === cid).length;
-            const fuses = Array.isArray(FUSION_RECIPES) && FUSION_RECIPES.some((r) => r.pair[0] === cid || r.pair[1] === cid);
-            const canAdd = hero.deck.length < 12 && copies < 3;
+    const deckCardIds = new Set((hero.deck || []).map((c) => c.cardId));
+    const synergyPoolIds = new Set([
+      ...deckCardIds,
+      ...(curJob.skills || []),
+      ...(curJob.starterDeck || []),
+      ...(curJob.parentJob && JOBS[curJob.parentJob]
+        ? [...(JOBS[curJob.parentJob].skills || []), ...(JOBS[curJob.parentJob].starterDeck || [])]
+        : []),
+      ...(curSubJob && JOBS[curSubJob]
+        ? [...(JOBS[curSubJob].skills || []), ...(JOBS[curSubJob].starterDeck || [])]
+        : []),
+    ]);
+    const unlockedFusions = Array.isArray(FUSION_RECIPES)
+      ? FUSION_RECIPES.filter((r) => synergyPoolIds.has(r.pair[0]) && synergyPoolIds.has(r.pair[1]))
+      : [];
+    const synergyPillsHtml = unlockedFusions.length
+      ? unlockedFusions
+          .map((r) => {
+            const nameA = CARDS[r.pair[0]]?.ranks[0]?.name || r.pair[0];
+            const nameB = CARDS[r.pair[1]]?.ranks[0]?.name || r.pair[1];
+            const res = CARDS[r.result]?.ranks[1] || CARDS[r.result]?.ranks[0];
+            const resName = res ? res.name : r.result;
+            const resDesc = res ? res.desc : '';
+            const bothInDeck = deckCardIds.has(r.pair[0]) && deckCardIds.has(r.pair[1]);
             return `
-              <div class="deck-pool-card">
-                <div class="deck-pool-head">
-                  <strong>${escapeHtml(r1.name)}</strong>
-                  <span class="skill-cost">${base.cost} EN • ${copies}/3</span>
-                </div>
-                <div class="skill-desc">${escapeHtml(r1.desc)}</div>
-                <div class="deck-pool-foot">
-                  ${fuses ? '<span class="deck-fuse-tag">✦ Fuses</span>' : '<span></span>'}
-                  <button class="deck-qty-btn" data-add-cid="${cid}" ${canAdd ? '' : 'disabled'}>+ Add</button>
-                </div>
-              </div>`;
+              <span class="fft-synergy-pill ${bothInDeck ? 'in-deck' : ''}" title="${escapeHtml(resDesc)}">
+                ${escapeHtml(nameA)} + ${escapeHtml(nameB)} → <b>${escapeHtml(resName)}</b>${bothInDeck ? ' ★' : ''}
+              </span>`;
           })
           .join('')
-      : '';
+      : '<span class="fft-synergy-empty">Equip a Secondary Cross-Job or add pair cards in Deck Builder to unlock Cross-Card Drag-to-Fuse evolutions.</span>';
 
     dom.partyTabContent.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
-        <span style="color:var(--fft-accent);font-weight:700;">${escapeHtml(hero.name)} — ${hero.jp} Renown • ${hero.deck.length} Cards</span>
-        <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
-          <span class="quad-pill q-melee">Steel:${qCounts.melee || 0}</span>
-          <span class="quad-pill q-ranged">Hunt:${qCounts.ranged || 0}</span>
-          <span class="quad-pill q-magic">Lore:${qCounts.magic || 0}</span>
-          <span class="quad-pill q-utility">Wind:${qCounts.utility || 0}</span>
-          ${allUnlocked ? '' : '<button id="btn-sandbox-unlock" class="secondary-btn" style="padding:3px 7px;font-size:10px;">Sandbox: Unlock All Jobs</button>'}
-        </div>
-      </div>
-      ${vennBoardHtml}
-      <div class="job-detail-grid">
-        <div class="job-meta-box burn-box">
-          <strong>🔥 Class Burn (${escapeHtml(curJob.name)})</strong>
-          <div>${escapeHtml(curJob.burn?.label || '+2 Move & +5 Block')}</div>
-        </div>
-        <div class="job-meta-box downfall-box">
-          <strong>⚠ Class Downfall — ${escapeHtml(curJob.downfall?.name || 'None')}</strong>
-          <div>${escapeHtml(curJob.downfall?.desc || 'None')}</div>
-        </div>
-        <div class="job-meta-box">
-          <strong>✦ Renown Class Passive — ${escapeHtml(passive?.name || 'None')}</strong>
-          <div style="margin-bottom:5px;">${escapeHtml(passive?.desc || '')}</div>
-          ${
-            !passive
-              ? ''
-              : hasPassive
-              ? '<span style="color:#7effaa;font-weight:700;">✓ ACTIVE PASSIVE</span>'
-              : `<button id="btn-unlock-passive" class="primary-btn" style="padding:3px 8px;font-size:10px;" ${hero.jp < passive.cost ? 'disabled' : ''}>Learn Passive (${passive.cost} RN)</button>`
-          }
-        </div>
-        <div class="job-meta-box subjob-bar">
-          <div class="dual-crest-wrap">
-            <img class="job-crest-icon" src="${getJobCrestPath(curJob.id)}" alt="${escapeHtml(curJob.name)}" />
-            <span style="font-weight:700;">+</span>
-            ${curSubJob ? `<img class="job-crest-icon" src="${getJobCrestPath(curSubJob)}" alt="" />` : '<span style="opacity:0.6;font-size:11px;">No Sub-Job</span>'}
+      <div class="wr-navy-workspace">
+        ${buildHeroStageHtml(ent, hero, stats, inBattle)}
+        <div class="wr-detail-pane">
+          <div class="wr-pane-head">
+            <div>
+              <h3>Job Tree</h3>
+              <span class="wr-pane-sub">${escapeHtml(hero.name)} · ${hero.jp} RN · ${inBattle ? 'Read-Only in Battle' : 'Click any unlocked job to switch'}</span>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+              <span class="quad-pill q-melee">Steel:${qCounts.melee || 0}</span>
+              <span class="quad-pill q-ranged">Hunt:${qCounts.ranged || 0}</span>
+              <span class="quad-pill q-magic">Lore:${qCounts.magic || 0}</span>
+              <span class="quad-pill q-utility">Wind:${qCounts.utility || 0}</span>
+              ${allUnlocked ? '' : '<button id="btn-sandbox-unlock" class="secondary-btn" type="button" style="padding:3px 7px;font-size:10px;">Sandbox: Unlock All</button>'}
+            </div>
           </div>
-          <strong>◈ Secondary Cross-Job Deck Slot</strong>
-          <div style="margin-bottom:4px;color:var(--fft-muted);">Blends 2 signature cards &amp; stat flavor into battle deck (zero deck bloat):</div>
-          <select id="sel-cross-job" style="width:100%;padding:4px 6px;font-size:11px;" ${inBattle ? 'disabled' : ''}>
-            <option value="">— None (Pure ${escapeHtml(curJob.name)}) —</option>
-            ${crossOptions}
-          </select>
+
+          ${vennBoardHtml}
+
+          <div class="wr-parchment-card subjob-bar" style="flex-direction:column;align-items:stretch;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div class="dual-crest-wrap">
+                <img class="job-crest-icon" src="${getJobCrestPath(curJob.id)}" alt="${escapeHtml(curJob.name)}" />
+                <span style="font-weight:700;">+</span>
+                ${curSubJob ? `<img class="job-crest-icon" src="${getJobCrestPath(curSubJob)}" alt="" />` : '<span style="opacity:0.65;font-size:11px;">No Sub-Job</span>'}
+                <strong>◈ Secondary Cross-Job Prism</strong>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="wr-crimson-btn" type="button" data-jump-tab="learn">Learn skills ›</button>
+                <button class="secondary-btn" type="button" data-jump-tab="deck" style="padding:4px 9px;font-size:11px;">Deck builder ›</button>
+              </div>
+            </div>
+            <div class="wr-card-sub">Blends 2 signature cards &amp; stat flavor into your deck with zero bloat:</div>
+            <select id="sel-cross-job" style="width:100%;padding:5px 8px;font-size:12px;" ${inBattle ? 'disabled' : ''}>
+              <option value="">— None (Pure ${escapeHtml(curJob.name)}) —</option>
+              ${crossOptions}
+            </select>
+          </div>
+
+          <div class="fft-synergy-strip">
+            <div class="fft-synergy-head">
+              <strong>✦ Unlocked Drag-to-Fuse Combos</strong>
+              <span>${unlockedFusions.length} Active ${curSubJob && JOBS[curSubJob] ? `(${escapeHtml(curJob.name)} + ${escapeHtml(JOBS[curSubJob].name)})` : `(${escapeHtml(curJob.name)})`}</span>
+            </div>
+            <div class="fft-synergy-list">${synergyPillsHtml}</div>
+          </div>
         </div>
-      </div>
-      <div class="status-panel" style="margin-bottom:10px;">
-        <h3>✦ ${escapeHtml(curJob.name)} Skill Tree &amp; Fusion Mastery (${hero.jp} RN)</h3>
-        <div class="skill-tree-grid">${skillNodesHtml}</div>
-      </div>
-      <div class="status-panel deck-editor-wrap">
-        <div class="deck-rules-bar">
-          <span><b>Deck: ${hero.deck.length} / 12</b> • Min 8 • Max 3 copies/card</span>
-          ${!inBattle ? '<button id="btn-reset-deck" class="secondary-btn" style="padding:2px 8px;font-size:10px;">Reset Starter</button>' : ''}
-        </div>
-        ${deckRows}
-        ${!inBattle ? `<h4 style="margin:10px 0 6px;">Available Class Card Pool</h4><div class="deck-pool-grid">${poolCardsHtml}</div>` : ''}
       </div>
     `;
+
+    bindHeroStage(dom.partyTabContent, statusJobId, ent);
+    bindJumpTabLinks(dom.partyTabContent);
 
     const unlockBtn = document.getElementById('btn-sandbox-unlock');
     if (unlockBtn) {
@@ -8105,18 +8821,6 @@
         meta.unlockedJobs = Object.keys(JOBS);
         MetaSystem.saveMeta(meta);
         refreshHubUI();
-        SFX.victory();
-        renderPartyModal();
-      });
-    }
-
-    const passiveBtn = document.getElementById('btn-unlock-passive');
-    if (passiveBtn && passive) {
-      passiveBtn.addEventListener('click', () => {
-        if (hero.jp < passive.cost || heroHasPassive(hero, passive.id)) return;
-        hero.jp -= passive.cost;
-        if (!Array.isArray(hero.unlockedPassives)) hero.unlockedPassives = [];
-        hero.unlockedPassives.push(passive.id);
         SFX.victory();
         renderPartyModal();
       });
@@ -8132,28 +8836,6 @@
       });
     }
 
-    dom.partyTabContent.querySelectorAll('button[data-unlock-node]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nodeKey = btn.dataset.unlockNode;
-        const cid = btn.dataset.nodeCid;
-        const cost = Number(btn.dataset.nodeCost || 35);
-        if (!hero.unlockedNodes) hero.unlockedNodes = {};
-        if (hero.unlockedNodes[nodeKey] || hero.jp < cost || !CARDS[cid]) return;
-        hero.jp -= cost;
-        hero.unlockedNodes[nodeKey] = true;
-        for (let k = 0; k < 2; k++) {
-          hero.deck.push({
-            uid: `tree_${cid}_${k}_${Math.floor(rand() * 1e6).toString(36)}`,
-            cardId: cid,
-            rank: 1,
-            upgraded: false,
-          });
-        }
-        SFX.victory();
-        renderPartyModal();
-      });
-    });
-
     if (!inBattle) {
       dom.partyTabContent.querySelectorAll('.job-card').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -8162,27 +8844,480 @@
           if (hero.job !== newJob) {
             hero.job = newJob;
             if (hero.crossJob === newJob) hero.crossJob = null;
+            if (hero.subJob === newJob) hero.subJob = null;
             hero.deck = makeDeckFromJob(newJob);
+            state.partyModal.learnJobId = newJob;
             SFX.confirm();
             renderPartyModal();
           }
         });
       });
     }
+  }
 
-    dom.partyTabContent.querySelectorAll('button[data-rem-idx]').forEach((btn) => {
+  function renderLearnSkillsTab(ent, inBattle) {
+    const hero = inBattle ? ent.heroRef : ent;
+    const stats = getUnitDisplayStats(ent, hero, inBattle);
+    const statusJobId = hero ? hero.job : ent.job;
+
+    if (!hero) {
+      dom.partyTabContent.innerHTML = `
+        <div class="wr-navy-workspace">
+          ${buildHeroStageHtml(ent, null, stats, inBattle)}
+          <div class="wr-detail-pane">
+            <div class="wr-pane-head"><h3>Learn skills</h3><span>Read-Only</span></div>
+            <div class="wr-parchment-card"><div class="wr-card-sub">Enemy units cannot learn new Renown skills.</div></div>
+          </div>
+        </div>`;
+      bindHeroStage(dom.partyTabContent, statusJobId, ent);
+      return;
+    }
+
+    if (!hero.unlockedNodes) hero.unlockedNodes = {};
+    const unlockedJobs = Object.values(JOBS).filter((j) => isJobUnlocked(j.id));
+    if (!state.partyModal.learnJobId || !JOBS[state.partyModal.learnJobId] || !isJobUnlocked(state.partyModal.learnJobId)) {
+      state.partyModal.learnJobId = hero.job;
+    }
+    const learnJob = JOBS[state.partyModal.learnJobId] || JOBS[hero.job];
+    const nodeCosts = [25, 35, 45];
+
+    const jobOptionsHtml = unlockedJobs
+      .map((j) => `<option value="${j.id}" ${j.id === learnJob.id ? 'selected' : ''}>${escapeHtml(j.name)}${j.id === hero.job ? ' (Primary)' : j.id === (hero.subJob || hero.crossJob) ? ' (Secondary)' : ''}</option>`)
+      .join('');
+
+    const skillRowsHtml = (learnJob.skills || [])
+      .slice(0, 3)
+      .map((cid, idx) => {
+        const cardBase = CARDS[cid];
+        if (!cardBase) return '';
+        const nodeKey = `${learnJob.id}:${cid}`;
+        const isUnlocked = !!hero.unlockedNodes[nodeKey];
+        const cost = nodeCosts[idx] || 35;
+        const r1 = cardBase.ranks[0];
+        const r2 = cardBase.ranks[1] || r1;
+        const r3 = cardBase.ranks[2] || r2;
+        const canBuy = !inBattle && !isUnlocked && hero.jp >= cost;
+        return `
+          <div class="wr-parchment-card wr-skill-learn-row ${isUnlocked ? 'mastered' : ''} ${canBuy ? 'clickable' : ''}" ${canBuy ? `data-learn-node="${nodeKey}" data-node-cid="${cid}" data-node-cost="${cost}" role="button" tabindex="0"` : ''}>
+            <div class="wr-card-body">
+              <div class="wr-card-title">
+                ${escapeHtml(r1.name)}
+                <span class="skill-cost">${cardBase.cost} EN · ${escapeHtml(cardBase.category || 'skill')}</span>
+              </div>
+              <div class="wr-card-sub">${escapeHtml(r1.desc)}</div>
+              <div class="wr-card-meta">★ ${escapeHtml(r1.name)} → ★★ ${escapeHtml(r2.name)} → ★★★ ${escapeHtml(r3.name)}</div>
+            </div>
+            <div class="wr-row-action">
+              ${
+                isUnlocked
+                  ? '<span class="wr-mastered-badge">Mastered ✓</span>'
+                  : `<button class="wr-cost-btn" type="button" data-learn-node="${nodeKey}" data-node-cid="${cid}" data-node-cost="${cost}" ${canBuy ? '' : 'disabled'}>${cost} RN</button>`
+              }
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    const passive = learnJob.jpPassive || null;
+    const passiveCost = passive ? passive.cost || 35 : 35;
+    const hasPassive = !!(passive && heroHasPassive(hero, passive.id));
+    const canBuyPassive = !!(passive && !inBattle && !hasPassive && hero.jp >= passiveCost);
+
+    const passiveRowHtml = passive
+      ? `
+        <div class="wr-parchment-card wr-skill-learn-row ${hasPassive ? 'mastered' : ''} ${canBuyPassive ? 'clickable' : ''}" ${canBuyPassive ? `data-learn-passive="${passive.id}" data-passive-cost="${passiveCost}" role="button" tabindex="0"` : ''}>
+          <img class="wr-seal-icon" src="./assets/ui/seals/seal_passive.png" alt="" />
+          <div class="wr-card-body">
+            <div class="wr-card-title">${escapeHtml(passive.name)}</div>
+            <div class="wr-card-sub">${escapeHtml(passive.desc)}</div>
+          </div>
+          <div class="wr-row-action">
+            ${
+              hasPassive
+                ? '<span class="wr-mastered-badge">Learned ✓</span>'
+                : `<button class="wr-cost-btn" type="button" data-learn-passive="${passive.id}" data-passive-cost="${passiveCost}" ${canBuyPassive ? '' : 'disabled'}>${passiveCost} RN</button>`
+            }
+          </div>
+        </div>`
+      : '<div class="wr-parchment-card"><div class="wr-card-sub">No Renown Passive for this job.</div></div>';
+
+    dom.partyTabContent.innerHTML = `
+      <div class="wr-navy-workspace">
+        ${buildHeroStageHtml(ent, hero, stats, inBattle)}
+        <div class="wr-detail-pane">
+          <div class="wr-pane-head">
+            <h3>Learn skills</h3>
+            <span class="wr-rn-pill">${hero.jp} RN available</span>
+          </div>
+
+          <div class="wr-learn-job-bar">
+            <img class="job-crest-icon" src="${getJobCrestPath(learnJob.id)}" alt="${escapeHtml(learnJob.name)}" />
+            <select data-learn-job>${jobOptionsHtml}</select>
+            <button class="wr-crimson-btn" type="button" data-jump-tab="jobs">Job tree ›</button>
+          </div>
+
+          <div class="wr-section-label">ACTIVE SKILLS</div>
+          <div class="wr-stack">
+            ${skillRowsHtml}
+          </div>
+
+          <div class="wr-section-label">RENOWN PASSIVE</div>
+          <div class="wr-stack">
+            ${passiveRowHtml}
+          </div>
+
+          <button class="wr-crimson-btn wr-full-cta" type="button" data-jump-tab="equipSkills">Equip skills ›</button>
+        </div>
+      </div>
+    `;
+
+    bindHeroStage(dom.partyTabContent, statusJobId, ent);
+    bindJumpTabLinks(dom.partyTabContent);
+
+    const jobSel = dom.partyTabContent.querySelector('select[data-learn-job]');
+    if (jobSel) {
+      jobSel.addEventListener('change', () => {
+        SFX.cursor();
+        state.partyModal.learnJobId = jobSel.value;
+        renderPartyModal();
+      });
+    }
+
+    const triggerUnlockNode = (el) => {
+      if (inBattle) return;
+      const nodeKey = el.dataset.learnNode;
+      const cid = el.dataset.nodeCid;
+      const cost = Number(el.dataset.nodeCost || 35);
+      if (!nodeKey || !cid || !CARDS[cid] || hero.unlockedNodes[nodeKey] || hero.jp < cost) return;
+      hero.jp -= cost;
+      hero.unlockedNodes[nodeKey] = true;
+      // Add up to +2 copies to deck if space (respecting max 12 cards & max 3 copies)
+      let added = 0;
+      for (let k = 0; k < 2; k++) {
+        const copies = hero.deck.filter((c) => c.cardId === cid).length;
+        if (hero.deck.length < 12 && copies < 3) {
+          hero.deck.push({
+            uid: `tree_${cid}_${k}_${Math.floor(rand() * 1e6).toString(36)}`,
+            cardId: cid,
+            rank: 1,
+            upgraded: false,
+          });
+          added++;
+        }
+      }
+      if (SFX.turnStart) SFX.turnStart();
+      else SFX.victory();
+      renderPartyModal();
+    };
+
+    dom.partyTabContent.querySelectorAll('[data-learn-node]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerUnlockNode(el);
+      });
+      if (el.tagName !== 'BUTTON') {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            triggerUnlockNode(el);
+          }
+        });
+      }
+    });
+
+    const triggerUnlockPassive = (el) => {
+      if (inBattle || !passive) return;
+      const pid = el.dataset.learnPassive;
+      const cost = Number(el.dataset.passiveCost || 35);
+      if (!pid || hero.jp < cost || heroHasPassive(hero, pid)) return;
+      hero.jp -= cost;
+      if (!Array.isArray(hero.unlockedPassives)) hero.unlockedPassives = [];
+      hero.unlockedPassives.push(pid);
+      if (SFX.turnStart) SFX.turnStart();
+      else SFX.victory();
+      renderPartyModal();
+    };
+
+    dom.partyTabContent.querySelectorAll('[data-learn-passive]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerUnlockPassive(el);
+      });
+      if (el.tagName !== 'BUTTON') {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            triggerUnlockPassive(el);
+          }
+        });
+      }
+    });
+  }
+
+  function renderEquipmentTab(ent, inBattle) {
+    const hero = inBattle ? ent.heroRef : ent;
+    const stats = getUnitDisplayStats(ent, hero, inBattle);
+    const statusJobId = hero ? hero.job : ent.job;
+
+    if (!hero) {
+      dom.partyTabContent.innerHTML = `
+        <div class="wr-navy-workspace">
+          ${buildHeroStageHtml(ent, null, stats, inBattle)}
+          <div class="wr-detail-pane">
+            <div class="wr-pane-head"><h3>Equipment</h3><span>Read-Only</span></div>
+            <div class="wr-parchment-card"><div class="wr-card-sub">Enemy units use fixed battlefield gear.</div></div>
+          </div>
+        </div>`;
+      bindHeroStage(dom.partyTabContent, statusJobId, ent);
+      return;
+    }
+
+    const validSlots = ['weapon', 'armor', 'accessory'];
+    if (!validSlots.includes(state.partyModal.equipSlot)) {
+      state.partyModal.equipSlot = 'weapon';
+    }
+    const activeSlot = state.partyModal.equipSlot;
+    const slotDefs = [
+      { key: 'weapon', label: 'WEAPON' },
+      { key: 'armor', label: 'ARMOR' },
+      { key: 'accessory', label: 'RELIC' },
+    ];
+
+    const slotTabsHtml = slotDefs
+      .map((s) => {
+        const curId = hero.equip[s.key];
+        const eq = curId ? EQUIPMENT[curId] : null;
+        return `
+          <button class="wr-parchment-card wr-equip-slot-btn ${activeSlot === s.key ? 'active' : ''}" type="button" data-select-slot="${s.key}">
+            <div class="wr-card-kicker">${s.label}</div>
+            <div class="wr-equip-mini-body">
+              ${curId ? `<img class="spoil-icon-img" src="${getItemIconPath(curId)}" alt="" />` : '<span class="wr-empty-slot-dot">—</span>'}
+              <div>
+                <div class="wr-card-title">${escapeHtml(eq ? eq.name : 'Empty')}</div>
+                <div class="wr-card-sub">${escapeHtml(eq ? eq.desc : 'Unequipped')}</div>
+              </div>
+            </div>
+          </button>`;
+      })
+      .join('');
+
+    const allPool = [
+      ...new Set([...Object.values(hero.equip), ...campaign.ownedGear, ...campaign.roster.flatMap((h) => Object.values(h.equip))]),
+    ].filter((gid) => gid && EQUIPMENT[gid] && EQUIPMENT[gid].slot === activeSlot);
+
+    const curEquippedId = hero.equip[activeSlot] || null;
+    const optionsHtml = [
+      `
+        <button class="wr-parchment-card wr-gear-option ${!curEquippedId ? 'equipped' : ''}" type="button" data-equip-gid="" ${inBattle ? 'disabled' : ''}>
+          <span class="wr-empty-slot-dot">—</span>
+          <div class="wr-card-body">
+            <div class="wr-card-title">Unequip</div>
+            <div class="wr-card-sub">Leave ${activeSlot === 'accessory' ? 'Relic' : activeSlot} slot empty</div>
+          </div>
+          ${!curEquippedId ? '<span class="wr-equipped-badge">Equipped ✓</span>' : ''}
+        </button>`,
+      ...allPool.map((gid) => {
+        const eq = EQUIPMENT[gid];
+        const isEquipped = curEquippedId === gid;
+        const otherOwner = campaign.roster.find((h) => h !== hero && h.equip[activeSlot] === gid);
+        return `
+          <button class="wr-parchment-card wr-gear-option ${isEquipped ? 'equipped' : ''}" type="button" data-equip-gid="${gid}" ${inBattle ? 'disabled' : ''}>
+            <img class="spoil-icon-img" src="${getItemIconPath(gid)}" alt="" />
+            <div class="wr-card-body">
+              <div class="wr-card-title">
+                ${escapeHtml(eq.name)}
+                ${otherOwner ? `<span class="wr-in-use-tag">Worn by ${escapeHtml(otherOwner.name)}</span>` : ''}
+              </div>
+              <div class="wr-card-sub">${escapeHtml(eq.desc)}</div>
+            </div>
+            ${isEquipped ? '<span class="wr-equipped-badge">Equipped ✓</span>' : '<span class="wr-card-cta">Equip</span>'}
+          </button>`;
+      }),
+    ].join('');
+
+    dom.partyTabContent.innerHTML = `
+      <div class="wr-navy-workspace">
+        ${buildHeroStageHtml(ent, hero, stats, inBattle)}
+        <div class="wr-detail-pane">
+          <div class="wr-pane-head">
+            <h3>Equipment</h3>
+            <span class="wr-pane-sub">${inBattle ? 'Battle in progress — read-only' : 'Compare gear on the hero stage'}</span>
+          </div>
+
+          <div class="wr-equip-trio">
+            ${slotTabsHtml}
+          </div>
+
+          <div class="wr-section-label">${activeSlot === 'accessory' ? 'RELICS' : activeSlot.toUpperCase() + 'S'} IN ARMORY</div>
+          <div class="wr-stack wr-gear-list">
+            ${optionsHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindHeroStage(dom.partyTabContent, statusJobId, ent);
+
+    dom.partyTabContent.querySelectorAll('button[data-select-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.remIdx);
-        if (hero.deck.length <= 8 || idx < 0 || idx >= hero.deck.length) return;
+        SFX.cursor();
+        state.partyModal.equipSlot = btn.dataset.selectSlot;
+        renderPartyModal();
+      });
+    });
+
+    if (!inBattle) {
+      const statBarsEl = dom.partyTabContent.querySelector('.wr-stat-bars');
+      dom.partyTabContent.querySelectorAll('button[data-equip-gid]').forEach((btn) => {
+        btn.addEventListener('mouseenter', () => {
+          if (!statBarsEl) return;
+          const gid = btn.dataset.equipGid || null;
+          const previewHero = { ...hero, equip: { ...hero.equip, [activeSlot]: gid } };
+          const pStats = computeHeroStats(previewHero);
+          statBarsEl.innerHTML = buildStatBarsHtml(stats, pStats);
+        });
+        btn.addEventListener('mouseleave', () => {
+          if (!statBarsEl) return;
+          statBarsEl.innerHTML = buildStatBarsHtml(stats, null);
+        });
+        btn.addEventListener('click', () => {
+          const newGear = btn.dataset.equipGid || null;
+          if (newGear) {
+            const prevOwner = campaign.roster.find((h) => h !== hero && h.equip[activeSlot] === newGear);
+            if (prevOwner) prevOwner.equip[activeSlot] = hero.equip[activeSlot];
+          }
+          hero.equip[activeSlot] = newGear;
+          SFX.confirm();
+          renderPartyModal();
+        });
+      });
+    }
+  }
+
+  function renderEquipSkillsTab(ent, inBattle) {
+    const hero = inBattle ? ent.heroRef : ent;
+    const stats = getUnitDisplayStats(ent, hero, inBattle);
+    const statusJobId = hero ? hero.job : ent.job;
+
+    if (!hero) {
+      dom.partyTabContent.innerHTML = `
+        <div class="wr-navy-workspace">
+          ${buildHeroStageHtml(ent, null, stats, inBattle)}
+          <div class="wr-detail-pane">
+            <div class="wr-pane-head"><h3>Equip skills</h3><span>Read-Only</span></div>
+            <div class="wr-parchment-card"><div class="wr-card-sub">Enemy units use fixed combat decks.</div></div>
+          </div>
+        </div>`;
+      bindHeroStage(dom.partyTabContent, statusJobId, ent);
+      return;
+    }
+
+    const curJob = JOBS[hero.job];
+    const curSubJob = hero.subJob || hero.crossJob || '';
+    const subJobDef = curSubJob && JOBS[curSubJob] ? JOBS[curSubJob] : null;
+    const passive = curJob?.jpPassive || null;
+    const hasPassive = !!(passive && heroHasPassive(hero, passive.id));
+    const poolIds = getHeroCardPool(hero);
+
+    const cardRowsHtml = poolIds
+      .map((cid) => {
+        const base = CARDS[cid];
+        const r1 = base.ranks[0];
+        const copies = hero.deck.filter((c) => c.cardId === cid).length;
+        const canDec = !inBattle && copies > 0 && hero.deck.length > 8;
+        const canInc = !inBattle && copies < 3 && hero.deck.length < 12;
+        const fuses = Array.isArray(FUSION_RECIPES) && FUSION_RECIPES.some((r) => r.pair[0] === cid || r.pair[1] === cid);
+        return `
+          <div class="wr-navy-card-row">
+            <div class="wr-card-body">
+              <div class="wr-navy-card-title">
+                <strong>${escapeHtml(r1.name)}</strong>
+                <span class="skill-cost">${base.cost} EN · ${escapeHtml(base.category || 'skill')}</span>
+                ${fuses ? '<span class="deck-fuse-tag">✦ Fuses</span>' : ''}
+              </div>
+              <div class="skill-desc">${escapeHtml(r1.desc)}</div>
+            </div>
+            <div class="wr-stepper">
+              <button class="deck-qty-btn" type="button" data-step-dec="${cid}" ${canDec ? '' : 'disabled'} title="Remove copy (Min 8 total)">−</button>
+              <span class="wr-step-count">${copies}</span>
+              <button class="deck-qty-btn" type="button" data-step-inc="${cid}" ${canInc ? '' : 'disabled'} title="Add copy (Max 3/card, 12 total)">+</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    dom.partyTabContent.innerHTML = `
+      <div class="wr-navy-workspace">
+        ${buildHeroStageHtml(ent, hero, stats, inBattle)}
+        <div class="wr-detail-pane">
+          <div class="wr-pane-head">
+            <h3>Equip skills</h3>
+            <span class="wr-rn-pill">${hero.deck.length} / 12 cards</span>
+          </div>
+
+          <div class="wr-action-bar">
+            <button class="wr-parchment-btn" type="button" data-jump-tab="jobs">
+              <img class="wr-seal-icon-sm" src="./assets/ui/seals/seal_secondary.png" alt="" />
+              <span>${subJobDef ? `Secondary: ${escapeHtml(subJobDef.name)}` : 'Choose secondary job'}</span>
+            </button>
+            <button class="wr-crimson-btn" type="button" data-jump-tab="learn">Learn skills ›</button>
+          </div>
+
+          <div class="wr-section-label">PASSIVES</div>
+          <div class="wr-parchment-card ${hasPassive ? '' : 'clickable'}" ${hasPassive ? '' : 'data-jump-tab="learn" role="button" tabindex="0"'}>
+            <img class="wr-seal-icon" src="./assets/ui/seals/seal_passive.png" alt="" />
+            <div class="wr-card-body">
+              <div class="wr-card-title">${escapeHtml(passive ? passive.name : 'Class Passive')}</div>
+              <div class="wr-card-sub">${escapeHtml(passive ? passive.desc : 'No passive available.')}</div>
+            </div>
+            <span class="wr-status-pill ${hasPassive ? 'learned' : 'unlearned'}">${hasPassive ? 'Equipped ✓' : 'Unlearned — Visit Learn Skills'}</span>
+          </div>
+
+          <div class="wr-section-label">ACTIVE SKILLS · DECK COPIES (MIN 8 · MAX 12 · MAX 3/CARD)</div>
+          <div class="wr-navy-list">
+            ${cardRowsHtml}
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindHeroStage(dom.partyTabContent, statusJobId, ent);
+    bindJumpTabLinks(dom.partyTabContent);
+    bindDeckStepperControls(dom.partyTabContent, hero, inBattle);
+  }
+
+  function bindDeckStepperControls(root, hero, inBattle) {
+    if (!root || inBattle) return;
+    root.querySelectorAll('button[data-step-dec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.stepDec;
+        if (hero.deck.length <= 8) return;
+        // Prefer removing an un-upgraded copy first so forged (+) cards stay protected
+        let idx = -1;
+        for (let i = hero.deck.length - 1; i >= 0; i--) {
+          if (hero.deck[i].cardId === cid && !hero.deck[i].upgraded) {
+            idx = i;
+            break;
+          }
+        }
+        if (idx === -1) {
+          for (let i = hero.deck.length - 1; i >= 0; i--) {
+            if (hero.deck[i].cardId === cid) {
+              idx = i;
+              break;
+            }
+          }
+        }
+        if (idx === -1) return;
         hero.deck.splice(idx, 1);
         SFX.cancel();
         renderPartyModal();
       });
     });
 
-    dom.partyTabContent.querySelectorAll('button[data-add-cid]').forEach((btn) => {
+    root.querySelectorAll('button[data-step-inc]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const cid = btn.dataset.addCid;
+        const cid = btn.dataset.stepInc;
         const copies = hero.deck.filter((c) => c.cardId === cid).length;
         if (!CARDS[cid] || hero.deck.length >= 12 || copies >= 3) return;
         hero.deck.push({
@@ -8192,6 +9327,132 @@
           upgraded: false,
         });
         SFX.confirm();
+        renderPartyModal();
+      });
+    });
+  }
+
+  function renderDeckBuilderTab(ent, inBattle) {
+    const hero = inBattle ? ent.heroRef : ent;
+    const stats = getUnitDisplayStats(ent, hero, inBattle);
+    const statusJobId = hero ? hero.job : ent.job;
+
+    if (!hero) {
+      const handRows = (ent.hand || [])
+        .map((inst) => {
+          const c = resolveCard(inst);
+          return c
+            ? `<div class="wr-navy-card-row"><div><strong>${c.stars} ${escapeHtml(c.displayName)}</strong> (${c.cost} EN)<div class="skill-desc">${escapeHtml(c.desc)}</div></div></div>`
+            : '';
+        })
+        .join('');
+      dom.partyTabContent.innerHTML = `
+        <div class="wr-navy-workspace">
+          ${buildHeroStageHtml(ent, null, stats, inBattle)}
+          <div class="wr-detail-pane">
+            <div class="wr-pane-head"><h3>Deck builder</h3><span>Enemy Hand (Read-Only)</span></div>
+            <div class="wr-navy-list">${handRows || '<div class="wr-card-sub">No cards in hand.</div>'}</div>
+          </div>
+        </div>`;
+      bindHeroStage(dom.partyTabContent, statusJobId, ent);
+      return;
+    }
+
+    const equippedRowsHtml = hero.deck
+      .map((inst, idx) => {
+        const c = resolveCard(inst);
+        if (!c) return '';
+        const base = CARDS[inst.cardId];
+        const evo = base ? `${base.ranks[0].name} → ${base.ranks[1].name} → ${base.ranks[2].name}` : '';
+        return `
+          <div class="wr-navy-card-row">
+            <div class="wr-card-body">
+              <div class="wr-navy-card-title">
+                <strong style="color:${c.upgraded ? '#7effaa' : '#fff'}">${escapeHtml(c.displayName)}</strong>
+                <span class="skill-cost">${c.cost} EN · ${escapeHtml(c.category)}</span>
+              </div>
+              <div class="skill-desc">${escapeHtml(c.desc)}</div>
+              <div class="skill-desc" style="color:#ffd859;">Merge: ${escapeHtml(evo)}</div>
+            </div>
+            <div class="wr-row-actions">
+              ${
+                c.upgraded
+                  ? '<span class="wr-forged-badge">Forged + ✓</span>'
+                  : `<button class="wr-forge-btn" type="button" data-upg-idx="${idx}" ${hero.jp < 30 ? 'disabled' : ''}>Forge 30 RN</button>`
+              }
+              <button class="deck-qty-btn" type="button" data-rem-idx="${idx}" ${inBattle || hero.deck.length <= 8 ? 'disabled' : ''} title="Remove from deck (Min 8)">−</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    const poolIds = getHeroCardPool(hero);
+    const availableRowsHtml = poolIds
+      .map((cid) => {
+        const base = CARDS[cid];
+        const r1 = base.ranks[0];
+        const copies = hero.deck.filter((c) => c.cardId === cid).length;
+        const canDec = !inBattle && copies > 0 && hero.deck.length > 8;
+        const canInc = !inBattle && copies < 3 && hero.deck.length < 12;
+        const fuses = Array.isArray(FUSION_RECIPES) && FUSION_RECIPES.some((r) => r.pair[0] === cid || r.pair[1] === cid);
+        return `
+          <div class="wr-navy-card-row">
+            <div class="wr-card-body">
+              <div class="wr-navy-card-title">
+                <strong>${escapeHtml(r1.name)}</strong>
+                <span class="skill-cost">${base.cost} EN · ${copies}/3</span>
+                ${fuses ? '<span class="deck-fuse-tag">✦ Fuses</span>' : ''}
+              </div>
+              <div class="skill-desc">${escapeHtml(r1.desc)}</div>
+            </div>
+            <div class="wr-stepper">
+              <button class="deck-qty-btn" type="button" data-step-dec="${cid}" ${canDec ? '' : 'disabled'}>−</button>
+              <span class="wr-step-count">${copies}</span>
+              <button class="deck-qty-btn" type="button" data-step-inc="${cid}" ${canInc ? '' : 'disabled'}>+</button>
+            </div>
+          </div>`;
+      })
+      .join('');
+
+    dom.partyTabContent.innerHTML = `
+      <div class="wr-navy-workspace">
+        ${buildHeroStageHtml(ent, hero, stats, inBattle)}
+        <div class="wr-detail-pane">
+          <div class="wr-pane-head">
+            <div>
+              <h3>Deck builder</h3>
+              <span class="wr-pane-sub">${hero.deck.length} / 12 cards · Min 8 · Max 3 copies</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="wr-rn-pill">${hero.jp} RN</span>
+              ${!inBattle ? '<button id="btn-reset-deck" class="secondary-btn" type="button" style="padding:3px 9px;font-size:10px;">Reset Starter</button>' : ''}
+            </div>
+          </div>
+
+          <div class="wr-deck-split">
+            <div class="wr-deck-col">
+              <div class="wr-section-label">EQUIPPED CARDS (${hero.deck.length}/12)</div>
+              <div class="wr-navy-list">${equippedRowsHtml}</div>
+            </div>
+            <div class="wr-deck-col">
+              <div class="wr-section-label">AVAILABLE CARDS</div>
+              <div class="wr-navy-list">${availableRowsHtml}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindHeroStage(dom.partyTabContent, statusJobId, ent);
+    bindDeckStepperControls(dom.partyTabContent, hero, inBattle);
+
+    dom.partyTabContent.querySelectorAll('button[data-rem-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (inBattle) return;
+        const idx = Number(btn.dataset.remIdx);
+        if (hero.deck.length <= 8 || idx < 0 || idx >= hero.deck.length) return;
+        hero.deck.splice(idx, 1);
+        SFX.cancel();
         renderPartyModal();
       });
     });
@@ -8213,7 +9474,6 @@
         hero.jp -= 30;
         inst.upgraded = true;
         if (inBattle && ent.heroRef === hero) {
-          // Upgrade live copy in draw/hand/discard if present
           const live = [...ent.drawPile, ...ent.hand, ...ent.discardPile].find((x) => x.uid === inst.uid);
           if (live) live.upgraded = true;
           renderHandDock();
@@ -8231,8 +9491,8 @@
         if (!it) return '';
         return `
           <div class="bag-item">
-            <div class="bag-item-head"><span style="display:inline-flex;align-items:center;gap:8px;"><img class="spoil-icon-img" src="${getItemIconPath(id)}" alt="" style="width:32px;height:32px;" />${it.name}</span><span>x${qty}</span></div>
-            <div class="bag-item-desc">${it.desc}</div>
+            <div class="bag-item-head"><span style="display:inline-flex;align-items:center;gap:8px;"><img class="spoil-icon-img" src="${getItemIconPath(id)}" alt="" style="width:32px;height:32px;" />${escapeHtml(it.name)}</span><span>x${qty}</span></div>
+            <div class="bag-item-desc">${escapeHtml(it.desc)}</div>
           </div>`;
       })
       .join('');
@@ -8248,20 +9508,24 @@
         const wearer = campaign.roster.find((h) => Object.values(h.equip).includes(gid));
         return `
           <div class="bag-item">
-            <div class="bag-item-head"><span style="display:inline-flex;align-items:center;gap:8px;"><img class="spoil-icon-img" src="${getItemIconPath(gid)}" alt="" style="width:32px;height:32px;" />${eq.name}</span><span>${wearer ? wearer.name : 'Bag'}</span></div>
-            <div class="bag-item-desc">${eq.slot.toUpperCase()} • ${eq.desc}</div>
+            <div class="bag-item-head"><span style="display:inline-flex;align-items:center;gap:8px;"><img class="spoil-icon-img" src="${getItemIconPath(gid)}" alt="" style="width:32px;height:32px;" />${escapeHtml(eq.name)}</span><span>${wearer ? escapeHtml(wearer.name) : 'Bag'}</span></div>
+            <div class="bag-item-desc">${escapeHtml(eq.slot.toUpperCase())} • ${escapeHtml(eq.desc)}</div>
           </div>`;
       })
       .join('');
 
     dom.partyTabContent.innerHTML = `
-      <div class="status-panel" style="margin-bottom:10px;">
-        <h3>Consumable Supplies</h3>
-        <div class="bag-grid">${bagHtml}</div>
-      </div>
-      <div class="status-panel">
-        <h3>Armory &amp; Relics</h3>
-        <div class="bag-grid">${gearHtml}</div>
+      <div class="wr-navy-workspace single-col">
+        <div class="wr-detail-pane">
+          <div class="status-panel" style="margin-bottom:10px;">
+            <h3>Consumable Supplies</h3>
+            <div class="bag-grid">${bagHtml}</div>
+          </div>
+          <div class="status-panel">
+            <h3>Armory &amp; Relics</h3>
+            <div class="bag-grid">${gearHtml}</div>
+          </div>
+        </div>
       </div>
     `;
   }

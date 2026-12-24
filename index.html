@@ -414,7 +414,7 @@
     <!-- Run Relic Draft Modal -->
     <div id="relic-overlay" class="modal-backdrop hidden">
       <div class="fft-panel draft-box neon-modal">
-        <div class="crest" style="color:#00f0ff;">◈ RUN RELIC FOUND ◈</div>
+        <div class="crest">◈ RUN RELIC FOUND ◈</div>
         <h2>CHOOSE A RUN-BREAKING RELIC</h2>
         <p class="party-note">Relics empower your warband's passives for the rest of this Mount Varde climb:</p>
         <div id="relic-choices-row" class="relic-choices-row"></div>
@@ -424,7 +424,7 @@
     <!-- Node 0 Opening Boon Modal -->
     <div id="boon-overlay" class="modal-backdrop hidden">
       <div class="fft-panel draft-box neon-modal">
-        <div class="crest" style="color:#ffe45e;">✦ MOUNT VARDE TRAILHEAD — NODE 0 BOON ✦</div>
+        <div class="crest">✦ MOUNT VARDE TRAILHEAD — NODE 0 BOON ✦</div>
         <h2>CHOOSE YOUR OPENING BOON</h2>
         <p class="party-note">Claim 1 of 3 run-defining blessings before marching into Lowbridge Crossing:</p>
         <div id="boon-choices-row" class="relic-choices-row"></div>
@@ -436,10 +436,16 @@
       <div class="fft-panel party-box neon-modal">
         <div class="party-header">
           <div>
-            <h2 style="color:#00f0ff;">◈ HEARTH SHRINE — INNATE PASSIVE AWAKENING</h2>
+            <h2>◈ HEARTH SHRINE — INNATE PASSIVE AWAKENING</h2>
             <div id="shrine-shard-total" class="party-note">Permanent Oathstones: 40 ◈</div>
           </div>
           <button id="btn-close-shrine" class="secondary-btn">Close (Esc)</button>
+        </div>
+        <div class="shrine-altar-banner">
+          <div class="shrine-altar-vignette">
+            <div class="shrine-altar-eyebrow">✦ ASHWOOD CAVERN MONOLITH ✦</div>
+            <div class="shrine-oath-pill">◈ Permanent Oathstones</div>
+          </div>
         </div>
         <div id="shrine-hero-grid" class="shrine-hero-grid"></div>
       </div>
@@ -462,9 +468,13 @@
           </div>
           <div class="party-detail-col">
             <div class="party-tabs">
-              <button class="tab-btn active" data-tab="status">Status &amp; Gear</button>
-              <button class="tab-btn" data-tab="jobs">Jobs &amp; Deck</button>
-              <button class="tab-btn" data-tab="inventory">Inventory Bag</button>
+              <button class="tab-btn active" data-tab="status">Status</button>
+              <button class="tab-btn" data-tab="jobs">Job Tree</button>
+              <button class="tab-btn" data-tab="learn">Learn Skills</button>
+              <button class="tab-btn" data-tab="equipment">Equipment</button>
+              <button class="tab-btn" data-tab="equipSkills">Equip Skills</button>
+              <button class="tab-btn" data-tab="deck">Deck Builder</button>
+              <button class="tab-btn" data-tab="inventory">Bag</button>
             </div>
             <div id="party-tab-content"></div>
           </div>
