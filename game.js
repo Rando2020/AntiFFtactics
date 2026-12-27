@@ -8444,13 +8444,98 @@
     { id: 'duskknight', name: 'Dusk Knight (Boss)' },
   ];
 
+  function refreshFxLabSpriteStatus() {
+    const statusEl = document.getElementById('fxlab-pfx-status');
+    if (!statusEl) return;
+    const status = vfx3d.getSpriteFXStatus ? vfx3d.getSpriteFXStatus() : {};
+    const entries = Object.entries(status);
+    statusEl.textContent = entries.length
+      ? `Loaded Sheets: ${entries.map(([k, v]) => `${k} (${typeof v === 'object' ? v.frameCount || '?' : v}f)`).join(', ')}`
+      : 'Loaded Sheets: none (drop a ParticleFX PNG below to preview live!)';
+  }
+
   function initFxLabControls() {
     if (!dom.fxlabFx) return;
     dom.fxlabFx.innerHTML = FXLAB_EFFECTS.map((e) => `<option value="${e.id}">${e.name}</option>`).join('');
     dom.fxlabSprite.innerHTML = FXLAB_SPRITES.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
+
+    if (dom.fxLabPanel && !document.getElementById('fxlab-pfx-loader')) {
+      const box = document.createElement('div');
+      box.id = 'fxlab-pfx-loader';
+      box.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.14);font-size:11px;display:flex;flex-direction:column;gap:5px;';
+      box.innerHTML = `
+        <strong style="color:#ffe45e;">✦ ParticleFX Studio Live Loader</strong>
+        <div id="fxlab-pfx-status" style="color:#8bf7ff;font-size:10px;"></div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+          <select id="fxlab-pfx-slot" style="font-size:10px;padding:2px 4px;">
+            ${['fire', 'ice', 'bolt', 'heal', 'holy', 'slash', 'impact', 'smoke', 'summon']
+              .map((s) => `<option value="${s}">${s}</option>`)
+              .join('')}
+          </select>
+          <input id="fxlab-pfx-cols" type="number" min="1" max="32" value="6" title="Grid Cols" style="width:40px;font-size:10px;padding:2px;" />
+          <span>×</span>
+          <input id="fxlab-pfx-rows" type="number" min="1" max="32" value="4" title="Grid Rows" style="width:40px;font-size:10px;padding:2px;" />
+          <input id="fxlab-pfx-fps" type="number" min="4" max="60" value="24" title="FPS" style="width:44px;font-size:10px;padding:2px;" />
+          <span>fps</span>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+          <input id="fxlab-pfx-png" type="file" accept="image/png,image/webp" style="font-size:10px;max-width:170px;" />
+          <input id="fxlab-pfx-json" type="file" accept="application/json,.json" title="Optional TexturePacker/Aseprite/Grid JSON" style="font-size:10px;max-width:150px;" />
+          <button id="btn-fxlab-pfx-load" class="secondary-btn" type="button" style="padding:3px 7px;font-size:10px;">Load &amp; Play</button>
+        </div>`;
+      dom.fxLabPanel.appendChild(box);
+
+      const loadBtn = box.querySelector('#btn-fxlab-pfx-load');
+      if (loadBtn) {
+        loadBtn.addEventListener('click', () => {
+          const pngInput = box.querySelector('#fxlab-pfx-png');
+          const jsonInput = box.querySelector('#fxlab-pfx-json');
+          const slot = box.querySelector('#fxlab-pfx-slot')?.value || 'fire';
+          const cols = Math.max(1, Number(box.querySelector('#fxlab-pfx-cols')?.value || 6));
+          const rows = Math.max(1, Number(box.querySelector('#fxlab-pfx-rows')?.value || 4));
+          const fps = Math.max(4, Number(box.querySelector('#fxlab-pfx-fps')?.value || 24));
+          const pngFile = pngInput?.files?.[0];
+          if (!pngFile) return;
+
+          const finishRegister = (metaObj) => {
+            const url = URL.createObjectURL(pngFile);
+            const img = new Image();
+            img.onload = () => {
+              if (vfx3d.registerSpriteFX) {
+                vfx3d.registerSpriteFX(slot, img, metaObj);
+                refreshFxLabSpriteStatus();
+                const tgt = state.fxLabTarget || { x: 6, y: 4 };
+                const t = getTile(tgt.x, tgt.y);
+                const pt = tileToScreen(tgt.x, tgt.y, t ? t.height : 0);
+                if (vfx3d.playSpriteFX) vfx3d.playSpriteFX(slot, pt.sx, pt.sy, { scale: 1.1 });
+                SFX.confirm();
+              }
+            };
+            img.src = url;
+          };
+
+          const jsonFile = jsonInput?.files?.[0];
+          if (jsonFile) {
+            const reader = new FileReader();
+            reader.onload = () => {
+              try {
+                finishRegister(JSON.parse(String(reader.result || '{}')));
+              } catch (_) {
+                finishRegister({ cols, rows, frameCount: cols * rows, fps, blend: 'lighter', offsetY: -18 });
+              }
+            };
+            reader.readAsText(jsonFile);
+          } else {
+            finishRegister({ cols, rows, frameCount: cols * rows, fps, blend: 'lighter', offsetY: -18 });
+          }
+        });
+      }
+      refreshFxLabSpriteStatus();
+    }
   }
 
   function openFxLab() {
+    refreshFxLabSpriteStatus();
     state.isFxLab = true;
     state.isTutorial = false;
     state.stage = STAGES[0];

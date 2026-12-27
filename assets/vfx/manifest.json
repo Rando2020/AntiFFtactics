@@ -1,0 +1,14 @@
+{
+  "_instructions": "Drop ParticleFX Studio exports (PNG + optional Generic Grid, TexturePacker, or Aseprite JSON) into assets/vfx/ and set each slot to { \"image\": \"./assets/vfx/fire.png\", \"json\": \"./assets/vfx/fire.json\" } or { \"image\": \"./assets/vfx/fire.png\", \"cols\": 6, \"rows\": 4, \"frameCount\": 24, \"fps\": 24, \"scale\": 1.0, \"blend\": \"lighter\", \"offsetY\": -18 }.",
+  "slots": {
+    "fire": null,
+    "ice": null,
+    "bolt": null,
+    "heal": null,
+    "holy": null,
+    "slash": null,
+    "impact": null,
+    "smoke": null,
+    "summon": null
+  }
+}

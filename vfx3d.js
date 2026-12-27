@@ -33,6 +33,8 @@
       this.groundSigils = [];
       this.debris = [];
       this.crystalBeams = [];
+      this.spriteFXSheets = new Map();
+      this.spriteFXInstances = [];
       this._glCanvas = null;
       this._gl = null;
       this._glProg = null;
@@ -45,6 +47,9 @@
       this._initGaussianKernel();
       this._initWeatherParticles(this.weatherKind);
       this._initPostFxWebGL();
+      if (typeof fetch === 'function') {
+        this.loadSpriteFXManifest('./assets/vfx/manifest.json');
+      }
     }
 
     clear() {
@@ -59,6 +64,7 @@
       this.groundSigils = [];
       this.debris = [];
       this.crystalBeams = [];
+      this.spriteFXInstances = [];
       this.stageDimAlpha = 0;
       this.stageDimTarget = 0;
       this.dimAlpha = 0;
@@ -319,6 +325,201 @@
 
     setCrystalBeams(beams) {
       this.crystalBeams = Array.isArray(beams) ? beams : [];
+    }
+
+    _parseSpriteFXFrames(img, meta = {}) {
+      const m = meta && typeof meta === 'object' ? meta : {};
+      const imgW = (img && (img.naturalWidth || img.width)) || (m.meta && m.meta.size && m.meta.size.w) || 256;
+      const imgH = (img && (img.naturalHeight || img.height)) || (m.meta && m.meta.size && m.meta.size.h) || 256;
+      const frames = [];
+      let format = 'grid';
+      let avgDurationMs = 0;
+
+      if (Array.isArray(m.frames) && m.frames.length > 0) {
+        // TexturePacker Array or Aseprite Array JSON
+        format = m.meta && m.meta.app && String(m.meta.app).toLowerCase().includes('aseprite') ? 'aseprite' : 'texturepacker-array';
+        let durSum = 0;
+        let durCount = 0;
+        for (let i = 0; i < m.frames.length; i++) {
+          const item = m.frames[i];
+          const fr = item && item.frame ? item.frame : item;
+          if (!fr || !Number.isFinite(fr.w) || !Number.isFinite(fr.h) || fr.w <= 0 || fr.h <= 0) continue;
+          frames.push({ x: Number.isFinite(fr.x) ? fr.x : 0, y: Number.isFinite(fr.y) ? fr.y : 0, w: fr.w, h: fr.h });
+          if (item && Number.isFinite(item.duration) && item.duration > 0) {
+            durSum += item.duration;
+            durCount++;
+          }
+        }
+        if (durCount > 0) avgDurationMs = durSum / durCount;
+      } else if (m.frames && typeof m.frames === 'object') {
+        // TexturePacker Hash or Aseprite Hash JSON
+        format = m.meta && m.meta.app && String(m.meta.app).toLowerCase().includes('aseprite') ? 'aseprite' : 'texturepacker-hash';
+        const keys = Object.keys(m.frames).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        let durSum = 0;
+        let durCount = 0;
+        for (let i = 0; i < keys.length; i++) {
+          const item = m.frames[keys[i]];
+          const fr = item && item.frame ? item.frame : item;
+          if (!fr || !Number.isFinite(fr.w) || !Number.isFinite(fr.h) || fr.w <= 0 || fr.h <= 0) continue;
+          frames.push({ x: Number.isFinite(fr.x) ? fr.x : 0, y: Number.isFinite(fr.y) ? fr.y : 0, w: fr.w, h: fr.h });
+          if (item && Number.isFinite(item.duration) && item.duration > 0) {
+            durSum += item.duration;
+            durCount++;
+          }
+        }
+        if (durCount > 0) avgDurationMs = durSum / durCount;
+      }
+
+      if (frames.length === 0) {
+        // Generic Grid JSON: { cols, rows, frameWidth, frameHeight, frameCount, fps, scale, blend, offsetY }
+        format = 'grid';
+        const cols = Math.max(1, Math.round(Number.isFinite(m.cols) && m.cols > 0 ? m.cols : (Number.isFinite(m.frameWidth) && m.frameWidth > 0 ? Math.floor(imgW / m.frameWidth) : 4)));
+        const rows = Math.max(1, Math.round(Number.isFinite(m.rows) && m.rows > 0 ? m.rows : (Number.isFinite(m.frameHeight) && m.frameHeight > 0 ? Math.floor(imgH / m.frameHeight) : 4)));
+        const fw = Number.isFinite(m.frameWidth) && m.frameWidth > 0 ? m.frameWidth : imgW / cols;
+        const fh = Number.isFinite(m.frameHeight) && m.frameHeight > 0 ? m.frameHeight : imgH / rows;
+        const total = Math.max(1, Math.min(cols * rows, Math.round(Number.isFinite(m.frameCount) && m.frameCount > 0 ? m.frameCount : cols * rows)));
+        for (let i = 0; i < total; i++) {
+          const c = i % cols;
+          const r = Math.floor(i / cols);
+          frames.push({ x: c * fw, y: r * fh, w: fw, h: fh });
+        }
+      }
+
+      const fps = Number.isFinite(m.fps) && m.fps > 0
+        ? Math.max(4, Math.min(60, m.fps))
+        : avgDurationMs > 0
+        ? Math.max(4, Math.min(60, 1000 / avgDurationMs))
+        : 24;
+      const scale = Number.isFinite(m.scale) && m.scale > 0 ? m.scale : 1;
+      const blend = typeof m.blend === 'string' && m.blend ? m.blend : 'lighter';
+      const offsetY = Number.isFinite(m.offsetY) ? m.offsetY : -14;
+
+      return { img, frames, fps, scale, blend, offsetY, format };
+    }
+
+    registerSpriteFX(slot, img, meta = {}) {
+      if (typeof slot !== 'string' || !slot || !img) return null;
+      const entry = this._parseSpriteFXFrames(img, meta);
+      if (!entry || entry.frames.length === 0) return null;
+      this.spriteFXSheets.set(slot, entry);
+      return entry;
+    }
+
+    loadSpriteFXManifest(url = './assets/vfx/manifest.json') {
+      if (typeof fetch !== 'function' || typeof Image === 'undefined') {
+        return Promise.resolve({});
+      }
+      return fetch(url)
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((manifest) => {
+          if (!manifest || typeof manifest !== 'object') return {};
+          const jobs = [];
+          const baseDir = url.replace(/[^/\\]+$/, '');
+          for (const slot of Object.keys(manifest)) {
+            if (slot.startsWith('_')) continue;
+            const cfg = manifest[slot];
+            if (!cfg || typeof cfg !== 'object' || !cfg.image) continue;
+            const imgUrl = /^(https?:|data:|blob:|\/|\.)/.test(cfg.image) ? cfg.image : baseDir + cfg.image;
+            const jsonPromise = cfg.json
+              ? fetch(/^(https?:|data:|blob:|\/|\.)/.test(cfg.json) ? cfg.json : baseDir + cfg.json)
+                  .then((r) => (r && r.ok ? r.json() : cfg))
+                  .catch(() => cfg)
+              : Promise.resolve(cfg);
+            const imgPromise = new Promise((resolve) => {
+              const img = new Image();
+              img.onload = () => resolve(img);
+              img.onerror = () => resolve(null);
+              img.src = imgUrl;
+            });
+            jobs.push(
+              Promise.all([imgPromise, jsonPromise]).then(([img, meta]) => {
+                if (img) this.registerSpriteFX(slot, img, Object.assign({}, cfg, meta || {}));
+              })
+            );
+          }
+          return Promise.all(jobs).then(() => this.getSpriteFXStatus());
+        })
+        .catch(() => ({}));
+    }
+
+    playSpriteFX(slot, sx, sy, opts = {}) {
+      if (typeof slot !== 'string' || !Number.isFinite(sx) || !Number.isFinite(sy)) return false;
+      const sheet = this.spriteFXSheets.get(slot);
+      if (!sheet || !sheet.img || sheet.frames.length === 0) return false;
+      if (this.spriteFXInstances.length >= 48) this.spriteFXInstances.shift();
+      this.spriteFXInstances.push({
+        sheet,
+        sx,
+        sy,
+        frameFloat: 0,
+        fps: Number.isFinite(opts.fps) && opts.fps > 0 ? opts.fps : sheet.fps,
+        scale: (Number.isFinite(opts.scale) && opts.scale > 0 ? opts.scale : 1) * sheet.scale,
+        blend: typeof opts.blend === 'string' && opts.blend ? opts.blend : sheet.blend,
+        offsetY: Number.isFinite(opts.offsetY) ? opts.offsetY : sheet.offsetY,
+        alpha: Number.isFinite(opts.alpha) ? Math.max(0, Math.min(1, opts.alpha)) : 1,
+        loop: !!opts.loop,
+      });
+      return true;
+    }
+
+    getSpriteFXStatus() {
+      const loaded = [];
+      const slots = {};
+      for (const [slot, entry] of this.spriteFXSheets.entries()) {
+        loaded.push(slot);
+        slots[slot] = {
+          frameCount: entry.frames.length,
+          fps: Math.round(entry.fps),
+          format: entry.format,
+        };
+      }
+      return { loaded, slots };
+    }
+
+    renderSpriteFX(ctx) {
+      const list = this.spriteFXInstances;
+      if (list.length === 0) return;
+
+      ctx.save();
+      for (let i = list.length - 1; i >= 0; i--) {
+        const inst = list[i];
+        const frames = inst.sheet.frames;
+        const idx = Math.floor(inst.frameFloat);
+        if (idx >= frames.length) {
+          if (inst.loop) {
+            inst.frameFloat = 0;
+          } else {
+            list.splice(i, 1);
+            continue;
+          }
+        }
+        const fr = frames[Math.min(frames.length - 1, Math.floor(inst.frameFloat))];
+        if (fr && fr.w > 0 && fr.h > 0) {
+          // Normalize sprite-sheet frame to ~64px base logical size scaled by inst.scale
+          const maxDim = Math.max(fr.w, fr.h);
+          const normScale = (64 / maxDim) * inst.scale;
+          const dw = fr.w * normScale;
+          const dh = fr.h * normScale;
+          ctx.globalCompositeOperation = inst.blend || 'lighter';
+          ctx.globalAlpha = inst.alpha;
+          ctx.drawImage(
+            inst.sheet.img,
+            fr.x,
+            fr.y,
+            fr.w,
+            fr.h,
+            inst.sx - dw * 0.5,
+            inst.sy + inst.offsetY - dh * 0.5,
+            dw,
+            dh
+          );
+        }
+        inst.frameFloat += inst.fps / 60;
+        if (!inst.loop && inst.frameFloat >= frames.length) {
+          list.splice(i, 1);
+        }
+      }
+      ctx.restore();
     }
 
     _initWeatherParticles(kind) {
@@ -1470,6 +1671,24 @@
 
       for (const pt of screenPoints) {
         this._spawnSpellGaussianVolumes(vfxType, pt, tier);
+        // Auto-layer ParticleFX Studio SpriteSheetFX if a sheet is registered for this slot
+        if (this.spriteFXSheets.size > 0) {
+          const slotAlias =
+            this.spriteFXSheets.has(vfxType)
+              ? vfxType
+              : vfxType === 'dark' && this.spriteFXSheets.has('gravity')
+              ? 'gravity'
+              : vfxType === 'steam' && this.spriteFXSheets.has('smoke')
+              ? 'smoke'
+              : vfxType === 'melt' && this.spriteFXSheets.has('fire')
+              ? 'fire'
+              : vfxType === 'superconduct' && this.spriteFXSheets.has('bolt')
+              ? 'bolt'
+              : null;
+          if (slotAlias) {
+            this.playSpriteFX(slotAlias, pt.sx, pt.sy, { scale: 1 + (t - 1) * 0.22 });
+          }
+        }
         if (vfxType === 'fire') {
           this.effects.push({ kind: 'firePillar', ox: pt.sx, oy: pt.sy, tier, life: 30 + tier * 4, maxLife: 30 + tier * 4 });
           this.effects.push({ kind: 'shockwave', ox: pt.sx, oy: pt.sy, maxR: 22 + tier * 7, color: pal.primary, chromaA: pal.chromaA, chromaB: pal.chromaB, tier, life: 22 + tier * 3, maxLife: 22 + tier * 3 });
@@ -1898,6 +2117,9 @@
       }
 
       ctx.restore();
+      if (this.spriteFXInstances.length > 0) {
+        this.renderSpriteFX(ctx);
+      }
       ctx.restore();
 
       // Unzoomed screen-space vignette pulses
