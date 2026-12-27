@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v4-solstice';
+const CACHE_NAME = 'cairnbound-v5-poses';
 
 const PRECACHE_URLS = [
   './',
@@ -18,6 +18,18 @@ const PRECACHE_URLS = [
   './assets/ui/portrait_frame.png',
   './assets/ui/banner_crimson.png',
   './assets/ui/wax_seal.png',
+  './assets/sprites/sheets/knight/front0.png',
+  './assets/sprites/sheets/knight/back0.png',
+  './assets/sprites/sheets/knight/attack.png',
+  './assets/sprites/sheets/whitemage/front0.png',
+  './assets/sprites/sheets/whitemage/back0.png',
+  './assets/sprites/sheets/whitemage/attack.png',
+  './assets/sprites/sheets/blackmage/front0.png',
+  './assets/sprites/sheets/blackmage/back0.png',
+  './assets/sprites/sheets/blackmage/attack.png',
+  './assets/sprites/sheets/archer/front0.png',
+  './assets/sprites/sheets/archer/back0.png',
+  './assets/sprites/sheets/archer/attack.png',
   './assets/ui/underpeak/frame1.webp',
   './assets/ui/underpeak/frame2.webp',
   './assets/ui/underpeak/frame3.webp',

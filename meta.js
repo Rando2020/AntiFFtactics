@@ -418,6 +418,14 @@
     },
   ];
 
+  const ASCENSION_LEVELS = [
+    { level: 1, name: 'Frostbitten Watch', desc: 'Enemies gain +10% HP & +10% ATK.' },
+    { level: 2, name: 'Blizzard Hazards', desc: 'Every battle spawns 2 extra Frost/Burn hazard tiles at start.' },
+    { level: 3, name: 'Armored Wardens', desc: 'Elites & Bosses start with +15 Shield.' },
+    { level: 4, name: 'Lean Provisions', desc: 'Post-battle Hacksilver -20%, Oathstones +20%.' },
+    { level: 5, name: 'Solstice Reckoning', desc: 'Bosses gain +15% SPD & trigger Phase II at 60% HP!' },
+  ];
+
   const BRANCH_DEEDS = {
     rimebinder: { stat: 'iceCasts', goal: 6, label: 'Cast 6 Ice spells' },
     pyresmith: { stat: 'fireCasts', goal: 6, label: 'Cast 6 Fire spells' },
@@ -436,12 +444,14 @@
   function loadMeta() {
     try {
       const raw = localStorage.getItem(META_KEY);
-      if (!raw) return { ...defaultMeta(), shrineUpgrades: {}, sandboxMode: true, deedStats: {}, unlockedBranches: {} };
+      if (!raw) return { ...defaultMeta(), shrineUpgrades: {}, sandboxMode: true, deedStats: {}, unlockedBranches: {}, maxAscensionCleared: 0, rescuedHeroes: { p_lyra: false, p_mordecai: false } };
       const parsed = JSON.parse(raw);
       return {
         ...defaultMeta(),
         ...parsed,
         sandboxMode: parsed.sandboxMode !== undefined ? !!parsed.sandboxMode : true,
+        maxAscensionCleared: Number(parsed.maxAscensionCleared || 0),
+        rescuedHeroes: { p_lyra: false, p_mordecai: false, ...(parsed.rescuedHeroes || {}) },
         deedStats: parsed.deedStats && typeof parsed.deedStats === 'object' ? { ...parsed.deedStats } : {},
         unlockedBranches: parsed.unlockedBranches && typeof parsed.unlockedBranches === 'object' ? { ...parsed.unlockedBranches } : {},
         quadrantCounts: { ...defaultMeta().quadrantCounts, ...(parsed.quadrantCounts || {}) },
@@ -451,7 +461,7 @@
         runHistory: Array.isArray(parsed.runHistory) ? parsed.runHistory : [],
       };
     } catch {
-      return { ...defaultMeta(), shrineUpgrades: {}, sandboxMode: true, deedStats: {}, unlockedBranches: {} };
+      return { ...defaultMeta(), shrineUpgrades: {}, sandboxMode: true, deedStats: {}, unlockedBranches: {}, maxAscensionCleared: 0, rescuedHeroes: { p_lyra: false, p_mordecai: false } };
     }
   }
 
@@ -497,6 +507,7 @@
     PASSIVE_TIER_COSTS,
     SHRINE_UPGRADES,
     BRANCH_DEEDS,
+    ASCENSION_LEVELS,
     RUN_RELICS,
     loadMeta,
     saveMeta,

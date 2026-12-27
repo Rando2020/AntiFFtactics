@@ -3968,6 +3968,24 @@
       back0: './assets/sprites/sheets/duskknight/back0.png',
       attack: './assets/sprites/sheets/duskknight/attack.png',
     },
+    crossbow: {
+      front0: './assets/sprites/sheets/crossbow/front0.png',
+      front1: './assets/sprites/sheets/crossbow/front1.png',
+      back0: './assets/sprites/sheets/crossbow/back0.png',
+      attack: './assets/sprites/sheets/crossbow/attack.png',
+    },
+    rootfiend: {
+      front0: './assets/sprites/sheets/rootfiend/front0.png',
+      front1: './assets/sprites/sheets/rootfiend/front1.png',
+      back0: './assets/sprites/sheets/rootfiend/back0.png',
+      attack: './assets/sprites/sheets/rootfiend/attack.png',
+    },
+    ashwraith: {
+      front0: './assets/sprites/sheets/ashwraith/front0.png',
+      front1: './assets/sprites/sheets/ashwraith/front1.png',
+      back0: './assets/sprites/sheets/ashwraith/back0.png',
+      attack: './assets/sprites/sheets/ashwraith/attack.png',
+    },
   };
   const customSpriteImages = {};
   const customSpriteBounds = {};

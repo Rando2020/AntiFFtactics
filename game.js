@@ -788,7 +788,12 @@
     if (!dom.hubMetaBar) return;
     renderHubBark();
     const q = meta.quadrantCounts || {};
+    const crownHtml =
+      (meta.maxAscensionCleared || 0) > 0
+        ? `<span class="asc-crown-badge">👑 ASC ${meta.maxAscensionCleared} CLEARED</span>`
+        : '';
     dom.hubMetaBar.innerHTML = `
+      ${crownHtml}
       <span class="quad-pill" style="border-color:#00f0ff;color:#8bf7ff;box-shadow:0 0 8px rgba(0,240,255,0.4);">◈ ${meta.aetherShards || 0} Oathstones</span>
       <span class="quad-pill q-melee">⚔ Steel: ${q.melee || 0}</span>
       <span class="quad-pill q-ranged">🏹 Hunt: ${q.ranged || 0}</span>
@@ -1792,6 +1797,13 @@
     const maxEnergy = maxEnergyBase + (!state.isTutorial && hasRelic('rootCrown') ? 1 : 0);
     const activeRoster = state.isTutorial
       ? [campaign.roster[0], campaign.roster[2]].filter(Boolean)
+      : campaign.runActive && meta.sandboxMode === false
+      ? campaign.roster.filter(
+          (h) =>
+            h.id === 'p_vance' ||
+            h.id === 'p_elara' ||
+            (meta.rescuedHeroes && meta.rescuedHeroes[h.id])
+        )
       : campaign.roster;
     const players = activeRoster.map((hero, idx) => {
       const pu = createBattleUnitFromHero(
@@ -1829,7 +1841,8 @@
     }
 
     const enemies = state.stage.buildEnemies();
-    const ascMult = campaign.runActive && !state.isTutorial ? 1 + (campaign.ascension || 0) * 0.12 : 1;
+    const runAsc = campaign.runActive && !state.isTutorial ? Number(campaign.ascension || 0) : 0;
+    const ascMult = runAsc >= 1 ? 1 + 0.1 + (runAsc - 1) * 0.08 : 1;
     const floorDepth = state.isTutorial ? 0 : Math.min(6, (state.underpeakDepth || 0) > 0 ? state.underpeakDepth : state.stageIndex || 0);
     const floorScale = 1 + floorDepth * 0.08;
     enemies.forEach((e) => {
@@ -1844,6 +1857,12 @@
       if (ascMult > 1) {
         e.maxHp = Math.round(e.maxHp * ascMult);
         e.atk = Math.round(e.atk * ascMult);
+      }
+      if (runAsc >= 3 && (isElite || e.boss || e.isBoss || e.job === 'duskknight')) {
+        e.block = (e.block || 0) + 15;
+      }
+      if (runAsc >= 5 && (e.boss || e.isBoss || e.job === 'duskknight')) {
+        e.spd = Math.round(e.spd * 1.15);
       }
       e.hp = e.maxHp;
       e.energy = 3;
@@ -1882,6 +1901,19 @@
     state.popups = [];
     state.projectiles = [];
     state.hazards.clear();
+    if (runAsc >= 2) {
+      let spawnedHz = 0;
+      const hzKind = (state.stage.id || '').includes('Forge') || (state.stage.id || '').startsWith('underpeak') ? 'fire' : 'frost';
+      for (let ry = 3; ry <= 6 && spawnedHz < 2; ry++) {
+        for (let rx = 2; rx <= 7 && spawnedHz < 2; rx++) {
+          const t = getTile(rx, ry);
+          if (t && TERRAIN_INFO[t.terrain]?.walkable && !getUnitAt(rx, ry, true)) {
+            state.hazards.set(tileKey(rx, ry), { kind: hzKind, turns: 4 });
+            spawnedHz++;
+          }
+        }
+      }
+    }
     state.tileDecals.clear();
     state.cineZoom = 1;
     state.stats = { rounds: 0, dmgDealt: 0, kos: 0, jpEarned: 0, combos: 0, fusions: 0, crystals: 0, maxHit: 0 };
@@ -2016,10 +2048,26 @@
           (firstTime ? ' First-clear reward: +25 ◈ Oathstones!' : ' Ready for Mount Varde!');
         dom.btnNextStage.classList.add('hidden');
       } else {
-        const gilGain = (state.isEliteBattle ? 110 : 70) + state.stats.kos * 10;
+        const runAscNow = campaign.runActive ? Number(campaign.ascension || 0) : 0;
+        const rawGilGain = (state.isEliteBattle ? 110 : 70) + state.stats.kos * 10;
+        const gilGain = runAscNow >= 4 ? Math.round(rawGilGain * 0.8) : rawGilGain;
         campaign.gil += gilGain;
         campaign.roster.forEach((h) => (h.jp += 35));
         state.stats.jpEarned += 35;
+
+        // Campaign Hero Rescue (Deeds Mode only)
+        if (campaign.runActive && meta.sandboxMode === false) {
+          if (!meta.rescuedHeroes) meta.rescuedHeroes = { p_lyra: false, p_mordecai: false };
+          if (state.stage.id === 'orbonne' && !meta.rescuedHeroes.p_lyra) {
+            meta.rescuedHeroes.p_lyra = true;
+            MetaSystem.saveMeta(meta);
+            showDeedUnlockToast('SIGNE RESCUED', 'Signe joined the Warband for the rest of the climb!');
+          } else if (state.stage.id === 'zirekile' && !meta.rescuedHeroes.p_mordecai) {
+            meta.rescuedHeroes.p_mordecai = true;
+            MetaSystem.saveMeta(meta);
+            showDeedUnlockToast('MIKKEL RESCUED', 'Mikkel joined the Warband for the rest of the climb!');
+          }
+        }
 
         // Award permanent Aether Shards (◈) with crisp breakdown!
         const shardParts = [{ label: 'Clear', amt: 15 }];
@@ -2034,7 +2082,8 @@
         if (campaign.runActive && campaign.ascension > 0) {
           shardParts.push({ label: `ASC ${campaign.ascension}`, amt: campaign.ascension * 5 });
         }
-        const totalShards = shardParts.reduce((s, p) => s + p.amt, 0);
+        const baseShards = shardParts.reduce((s, p) => s + p.amt, 0);
+        const totalShards = runAscNow >= 4 ? Math.round(baseShards * 1.2) : baseShards;
         meta.aetherShards = (meta.aetherShards || 0) + totalShards;
         MetaSystem.saveMeta(meta);
         state.lastShardBreakdown = shardParts;
@@ -2926,7 +2975,8 @@
   function checkBossPhaseTwo(tgt) {
     const isBossUnit = !!(tgt && (tgt.boss || tgt.isBoss || tgt.job === 'duskknight'));
     if (!isBossUnit || tgt.phase2Triggered || tgt.ko || tgt.hp <= 0) return;
-    if (tgt.hp <= tgt.maxHp * 0.5) {
+    const phase2Pct = campaign.runActive && Number(campaign.ascension || 0) >= 5 ? 0.6 : 0.5;
+    if (tgt.hp <= tgt.maxHp * phase2Pct) {
       tgt.phase2Triggered = true;
       tgt.atk = Math.round(tgt.atk * 1.2);
       tgt.mag = Math.round(tgt.mag * 1.2);
@@ -6270,6 +6320,7 @@
 
     if (!node) {
       meta.runsCleared = (meta.runsCleared || 0) + 1;
+      meta.maxAscensionCleared = Math.max(meta.maxAscensionCleared || 0, Number(campaign.ascension || 0));
       meta.maxAscension = Math.min(5, Math.max(meta.maxAscension || 0, (campaign.ascension || 0) + 1));
       if (campaign.isDaily) {
         meta.bestDaily = MetaSystem.getTodaySeed();
@@ -8653,6 +8704,24 @@
     });
   });
 
+  if (dom.hubAscension && Array.isArray(MetaSystem.ASCENSION_LEVELS)) {
+    const syncAscHint = () => {
+      const lv = Number(dom.hubAscension.value || 0);
+      const spec = MetaSystem.ASCENSION_LEVELS.find((a) => a.level === lv);
+      let hint = document.getElementById('asc-mod-hint');
+      if (!hint && dom.hubAscension.parentNode) {
+        hint = document.createElement('span');
+        hint.id = 'asc-mod-hint';
+        hint.className = 'asc-mod-hint';
+        dom.hubAscension.parentNode.appendChild(hint);
+      }
+      if (hint) {
+        hint.textContent = spec ? `${spec.name}: ${spec.desc}` : 'Standard Climb';
+      }
+    };
+    dom.hubAscension.addEventListener('change', syncAscHint);
+    syncAscHint();
+  }
   dom.btnStartRun.addEventListener('click', () => {
     SFX.confirm();
     startNewRun({ isDaily: false, ascension: Number(dom.hubAscension?.value || 0) });
