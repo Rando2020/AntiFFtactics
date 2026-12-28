@@ -3260,6 +3260,23 @@
     return card.cost;
   }
 
+  function getCardElementIconPath(card) {
+    if (!card) return './assets/icons/runedFrostblade.png';
+    if (card.isCrystalCard) return './assets/icons/rimeglassLens.png';
+    const vfx = String(card.vfx || '').toLowerCase();
+    const id = String(card.id || '').toLowerCase();
+    if (vfx === 'ice' || id.includes('frost') || id.includes('rime') || id.includes('glac')) return './assets/icons/rimeflask.png';
+    if (vfx === 'fire' || id.includes('burn') || id.includes('cinder') || id.includes('hearth')) return './assets/icons/hearthDraught.png';
+    if (vfx === 'bolt' || vfx === 'lightning' || id.includes('storm') || id.includes('thunder')) return './assets/icons/stormhorn.png';
+    if (vfx === 'heal' || card.type === 'heal' || card.type === 'revive') return './assets/icons/hearthDraught.png';
+    if (vfx === 'holy') return './assets/icons/job_whitemage.png';
+    if (vfx === 'summon' || id.startsWith('summon') || card.summonSpirit) return './assets/icons/job_cairncaller.png';
+    if (vfx === 'block' || card.category === 'defend' || id.includes('shield') || id.includes('protect')) return './assets/icons/hearthsteelBuckler.png';
+    if (vfx === 'arrow' || card.type === 'ranged') return './assets/icons/job_archer.png';
+    if (card.category === 'utility' || vfx === 'buff' || id.includes('step') || id.includes('haste')) return './assets/icons/wolfPeltCloak.png';
+    return './assets/icons/runedFrostblade.png';
+  }
+
   function getCardGlyph(card) {
     if (!card) return '⚔';
     if (String(card.id || '').startsWith('summon')) return '🐾';
@@ -3324,11 +3341,11 @@
         const burnCls = state.burnMode ? 'burn-ready' : '';
         const mergeCls = card.rank < 3 && (mergeCounts[inst.cardId] || 0) >= 2 ? 'can-merge' : '';
         return `
-          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" data-idx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
+          <div class="spire-card hand-card rank-${card.rank} cat-${card.category} ${card.upgraded ? 'upgraded' : ''} ${inst.isEvolvedFusion ? 'evolved-fusion' : ''} ${(inst.rank || 1) >= 3 ? 'rank-3-foil' : ''} ${animCls} ${burnCls} ${mergeCls}" data-hidx="${idx}" data-idx="${idx}" ${disabled ? 'data-disabled="1"' : ''} style="${delayStyle}${disabled ? 'opacity:0.45;cursor:not-allowed;' : 'cursor:pointer;'}">
             <span class="card-hotkey">${idx + 1}</span>
             <div>
               <div class="card-top">
-                <span class="card-name"><span class="card-glyph">${getCardGlyph(card)}</span>${escapeHtml(card.displayName)}</span>
+                <span class="card-name"><img class="card-art-medallion" src="${getCardElementIconPath(card)}" alt="" />${escapeHtml(card.displayName)}</span>
                 <span class="card-cost">${effCost}</span>
               </div>
               <div class="card-stars">${card.stars} <span class="card-type">${card.category}${card.aoe >= 2 ? ' • 3×3' : card.aoe === 1 ? ' • +' : ''}</span></div>
@@ -7613,7 +7630,7 @@
         return `
           <div class="skill-learn-row">
             <div>
-              <strong style="color:${c.upgraded ? '#7effaa' : '#fff'}">${escapeHtml(c.displayName)}</strong>
+              <strong style="color:${c.upgraded ? '#7effaa' : '#fff'};display:inline-flex;align-items:center;gap:5px;"><img class="card-art-medallion" src="${getCardElementIconPath(c)}" alt="" />${escapeHtml(c.displayName)}</strong>
               <span class="skill-cost">(${c.cost} EN • ${c.category})</span>
               <div class="skill-desc">${escapeHtml(c.desc)}</div>
               <div class="skill-desc" style="color:#ffd859;">Merge Path: ${escapeHtml(evo)}</div>
@@ -8478,12 +8495,30 @@
           <input id="fxlab-pfx-fps" type="number" min="4" max="60" value="24" title="FPS" style="width:44px;font-size:10px;padding:2px;" />
           <span>fps</span>
         </div>
+        <div class="pfx-preset-row">
+          <button class="pfx-preset-btn" type="button" data-pfx-preset="8,8,30">8×8 @ 30fps</button>
+          <button class="pfx-preset-btn" type="button" data-pfx-preset="6,6,24">6×6 @ 24fps</button>
+          <button class="pfx-preset-btn" type="button" data-pfx-preset="4,4,20">4×4 @ 20fps</button>
+        </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
           <input id="fxlab-pfx-png" type="file" accept="image/png,image/webp" style="font-size:10px;max-width:170px;" />
           <input id="fxlab-pfx-json" type="file" accept="application/json,.json" title="Optional TexturePacker/Aseprite/Grid JSON" style="font-size:10px;max-width:150px;" />
           <button id="btn-fxlab-pfx-load" class="secondary-btn" type="button" style="padding:3px 7px;font-size:10px;">Load &amp; Play</button>
         </div>`;
       dom.fxLabPanel.appendChild(box);
+
+      box.querySelectorAll('.pfx-preset-btn').forEach((pBtn) => {
+        pBtn.addEventListener('click', () => {
+          const [c, r, f] = String(pBtn.dataset.pfxPreset || '6,6,24').split(',');
+          const cEl = box.querySelector('#fxlab-pfx-cols');
+          const rEl = box.querySelector('#fxlab-pfx-rows');
+          const fEl = box.querySelector('#fxlab-pfx-fps');
+          if (cEl) cEl.value = c;
+          if (rEl) rEl.value = r;
+          if (fEl) fEl.value = f;
+          SFX.cursor();
+        });
+      });
 
       const loadBtn = box.querySelector('#btn-fxlab-pfx-load');
       if (loadBtn) {

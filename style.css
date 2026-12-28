@@ -3942,6 +3942,94 @@ button:disabled {
   font-family: var(--font-display);
 }
 
+/* ==========================================================================
+   Sprint 48 — Collectible Card Medallions, Holographic Foil & FX Lab Presets
+   ========================================================================== */
+.card-art-medallion {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: contain;
+  padding: 2px;
+  background: radial-gradient(circle at 35% 30%, rgba(36, 52, 92, 0.96), rgba(10, 15, 32, 0.98));
+  border: 1.5px solid #d4b068;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 220, 0.28),
+    0 2px 5px rgba(0, 0, 0, 0.62);
+  flex-shrink: 0;
+  image-rendering: auto;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.deck-editor-wrap .card-art-medallion,
+.deck-pool-card .card-art-medallion,
+.skill-learn-row .card-art-medallion {
+  width: 20px;
+  height: 20px;
+  padding: 1.5px;
+  margin-right: 5px;
+  border-color: #9c7442;
+  background: radial-gradient(circle at 35% 30%, #3a2614, #1b1109);
+}
+
+/* Prismatic Aurora-Gold Holographic Foil Sweep (preserves ::before & ::after) */
+@keyframes evolvedFoilSheen {
+  0% { background-position: 0% 50%, 50% 0%, 0% 0%; }
+  50% { background-position: 100% 50%, 50% 0%, 0% 0%; }
+  100% { background-position: 0% 50%, 50% 0%, 0% 0%; }
+}
+
+.spire-card.evolved-fusion,
+.spire-card.rank-3-foil {
+  background-image:
+    linear-gradient(
+      118deg,
+      rgba(255, 224, 102, 0) 24%,
+      rgba(0, 240, 255, 0.22) 38%,
+      rgba(255, 232, 138, 0.3) 50%,
+      rgba(217, 70, 255, 0.2) 62%,
+      rgba(255, 224, 102, 0) 76%
+    ),
+    radial-gradient(circle at 50% 0%, rgba(0, 240, 255, 0.22) 0%, transparent 56%),
+    linear-gradient(180deg, #2d4284 0%, #241954 58%, #101633 100%);
+  background-size: 260% 260%, 100% 100%, 100% 100%;
+  animation: evolvedFoilSheen 3.6s ease-in-out infinite, evolvedFusionAura 2.4s ease-in-out infinite;
+}
+
+.spire-card.rank-3-foil .card-art-medallion,
+.spire-card.evolved-fusion .card-art-medallion {
+  border-color: #ffe45e;
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.65), 0 0 12px rgba(255, 224, 102, 0.55);
+}
+
+/* FX Lab 1-Click ParticleFX Grid Presets */
+.pfx-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.pfx-preset-btn {
+  padding: 3px 8px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(20, 34, 68, 0.92);
+  border: 1px solid rgba(0, 240, 255, 0.52);
+  color: #bff7ff;
+}
+
+.pfx-preset-btn:hover:not(:disabled) {
+  border-color: #ffe066;
+  color: #fff6d6;
+  box-shadow: 0 0 10px rgba(0, 240, 255, 0.42);
+}
+
 .run-track {
   display: flex;
   gap: 8px;
@@ -6001,6 +6089,12 @@ button:disabled {
     padding: 2px 6px;
   }
 
+  .card-art-medallion {
+    width: 20px;
+    height: 20px;
+    padding: 1.5px;
+  }
+
   .deed-unlock-toast {
     padding: 8px 14px;
   }
@@ -6784,6 +6878,12 @@ button:disabled {
     font-size: 9.5px;
     padding: 3px 8px;
   }
+
+  .card-art-medallion {
+    width: 17px;
+    height: 17px;
+    padding: 1px;
+  }
 }
 
 /* 1080p Full-HD Polish */
@@ -6954,6 +7054,8 @@ button:disabled {
   #btn-sandbox-toggle { font-size: 13px; padding: 6px 14px; }
   .asc-crown-badge { font-size: 12.5px; padding: 3px 13px; }
   .asc-mod-hint { font-size: 13px; padding: 5px 11px; }
+  .card-art-medallion { width: 32px; height: 32px; padding: 3px; }
+  .deck-editor-wrap .card-art-medallion, .deck-pool-card .card-art-medallion, .skill-learn-row .card-art-medallion { width: 26px; height: 26px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -6965,6 +7067,7 @@ button:disabled {
   .spire-card.fuse-partner-valid,
   .hand-card.evolved-fusion,
   .spire-card.evolved-fusion,
+  .spire-card.rank-3-foil,
   #fusion-preview-pill,
   #combos-popover,
   .energy-orb,
