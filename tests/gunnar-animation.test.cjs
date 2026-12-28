@@ -1,0 +1,5 @@
+'use strict';const test=require('node:test'),assert=require('node:assert/strict');const a=require('../scripts/gunnar-animation-contract.cjs');
+test('6 states x 6 frames = 36 frames',()=>{assert.equal(a.states.length,6);for(const state of a.states)for(let i=0;i<6;i++)assert.equal(a.frame(state,i).state,state)});
+test('source poses are compatible with existing sprite API',()=>{for(const state of a.states)for(let i=0;i<6;i++)assert.ok(['front0','front1','step','attack','ko'].includes(a.frame(state,i).pose))});
+test('clips have valid bounds and loop intent',()=>{for(const state of a.states)for(let i=0;i<6;i++){const f=a.frame(state,i);assert.ok(Number.isFinite(f.offsetX)&&Number.isFinite(f.offsetY)&&f.alpha>=0&&f.alpha<=1);assert.ok(f.fps>0);}assert.equal(a.frame('death',5).loop,false);assert.equal(a.frame('idle',0).loop,true)});
+test('no other hero is replaced',()=>{for(const state of a.states)assert.equal(a.frame(state,0).job,'knight')});
