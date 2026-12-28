@@ -305,6 +305,9 @@
     objDesc: document.getElementById('obj-desc'),
     btnToolbarMore: document.getElementById('btn-toolbar-more'),
     toolbarMoreMenu: document.getElementById('toolbar-more-menu'),
+    formationBar: document.getElementById('formation-bar'),
+    btnBeginBattle: document.getElementById('btn-begin-battle'),
+    duelVsRow: document.getElementById('duel-vs-row'),
   };
 
   let campaign = createDefaultCampaign();
@@ -352,7 +355,9 @@
     activeUnit: null,
     turnCount: 0,
     cardsPlayedTurn: 0,
-    mode: 'idle', // 'idle' | 'hand' | 'move' | 'target' | 'facing' | 'animating' | 'ai' | 'ended'
+    mode: 'idle', // 'idle' | 'formation' | 'hand' | 'move' | 'target' | 'facing' | 'animating' | 'ai' | 'ended'
+    formationSelectedId: null,
+    formationTiles: [],
     pendingAction: null, // { kind: 'card' | 'item', card?, handIdx?, item? }
     moveTiles: new Map(),
     targetTiles: new Set(),
@@ -1873,6 +1878,9 @@
       return;
     }
     seenStoryStages.add(stageId);
+    hideBanterToast();
+    const storyToastEl = document.getElementById('story-toast');
+    if (storyToastEl) storyToastEl.classList.add('hidden');
 
     const existing = document.getElementById('story-cutin-overlay');
     if (existing) existing.remove();
@@ -2241,6 +2249,10 @@
     state.activeUnit = null;
     state.turnCount = 0;
     state.mode = 'idle';
+    state.formationSelectedId = null;
+    state.formationTiles = [];
+    if (dom.formationBar) dom.formationBar.classList.add('hidden');
+    if (dom.duelVsRow) dom.duelVsRow.classList.add('hidden');
     state.logs = [];
     state.particles = [];
     state.popups = [];
@@ -2282,7 +2294,11 @@
     refreshEnemyIntents();
     const banter = !state.isTutorial && STAGE_BANTER[state.stage.id];
     const beginBattleFlow = () => {
-      showObjectiveBanner(state.stage, () => advanceToNextTurn());
+      if (!state.isTutorial && !state.isFxLab) {
+        showObjectiveBanner(state.stage, () => enterFormationMode(state.stage));
+      } else {
+        showObjectiveBanner(state.stage, () => advanceToNextTurn());
+      }
     };
     if (banter) {
       banter.forEach((b) => addLog(`${b.speaker}: "${b.line}"`, b.team));
@@ -2292,6 +2308,36 @@
       hideBanterToast();
       beginBattleFlow();
     }
+  }
+
+  function enterFormationMode(stage) {
+    if (!state.stage || state.isTutorial || state.isFxLab) {
+      advanceToNextTurn();
+      return;
+    }
+    const heroes = state.units.filter((u) => u.team === 'player' && !u.ko && !u.crystallized && !u.isFamiliar);
+    state.formationTiles = heroes.map((u) => ({ x: u.x, y: u.y }));
+    if (state.formationTiles.length === 0) {
+      advanceToNextTurn();
+      return;
+    }
+    state.mode = 'formation';
+    state.formationSelectedId = null;
+    hideBattleControls();
+    if (dom.formationBar) dom.formationBar.classList.remove('hidden');
+    renderTurnQueue();
+    updateForecastCard();
+    SFX.cursor();
+  }
+
+  function finishFormationAndBegin() {
+    if (state.mode !== 'formation') return;
+    if (dom.formationBar) dom.formationBar.classList.add('hidden');
+    state.formationSelectedId = null;
+    state.formationTiles = [];
+    state.mode = 'idle';
+    SFX.turnStart();
+    advanceToNextTurn();
   }
 
   function simulateTurnQueue(count = 7) {
@@ -3367,6 +3413,64 @@
     applyDisplacement(attacker, target, dx, dy, 1, 'PULLED!');
   }
 
+  function computeKnockbackPreview(attacker, target, kbDist = 1) {
+    if (!attacker || !target || !kbDist) return null;
+    const isPull = kbDist < 0;
+    const steps = Math.abs(kbDist);
+    const dx = isPull ? Math.sign(attacker.x - target.x) : Math.sign(target.x - attacker.x);
+    const dy = isPull ? Math.sign(attacker.y - target.y) : Math.sign(target.y - attacker.y);
+    if (dx === 0 && dy === 0) return null;
+
+    let curX = target.x;
+    let curY = target.y;
+    let collisionType = null;
+    let impactX = curX;
+    let impactY = curY;
+
+    for (let step = 0; step < steps; step++) {
+      const nx = curX + dx;
+      const ny = curY + dy;
+      const curTile = getTile(curX, curY);
+      const destTile = getTile(nx, ny);
+      const prop = destTile ? getPropAt(nx, ny) : null;
+      const occupant = destTile ? getUnitAt(nx, ny, false) : null;
+
+      if (prop && !prop.collected && (prop.kind === 'barrel' || prop.kind === 'icepillar')) {
+        collisionType = 'prop';
+        impactX = nx;
+        impactY = ny;
+        break;
+      }
+      if (!destTile) {
+        collisionType = 'cliff';
+        impactX = nx;
+        impactY = ny;
+        break;
+      }
+      if (occupant && occupant !== target) {
+        collisionType = 'unit';
+        impactX = nx;
+        impactY = ny;
+        break;
+      }
+      if (!TERRAIN_INFO[destTile.terrain].walkable || (prop && prop.solid)) {
+        collisionType = 'wall';
+        impactX = nx;
+        impactY = ny;
+        break;
+      }
+      curX = nx;
+      curY = ny;
+      impactX = nx;
+      impactY = ny;
+      if (curTile && curTile.height - destTile.height >= 2) {
+        collisionType = 'cliff';
+      }
+    }
+
+    return { destX: curX, destY: curY, impactX, impactY, collisionType, isPull };
+  }
+
   function showBossPhaseBanner(title, quote, isUnderpeak = false) {
     if (typeof document === 'undefined' || !document.body) return;
     const existing = document.querySelector('.boss-phase-banner');
@@ -3560,6 +3664,7 @@
     dom.subMenu.classList.add('hidden');
     dom.actionBanner.classList.add('hidden');
     dom.facingPicker.classList.add('hidden');
+    if (dom.formationBar) dom.formationBar.classList.add('hidden');
     if (dom.combosPopover) dom.combosPopover.classList.add('hidden');
     if (dom.btnUndoMove) dom.btnUndoMove.classList.add('hidden');
   }
@@ -5552,6 +5657,7 @@
     const hoveredUnit = getUnitAt(state.hoverTile.x, state.hoverTile.y, true);
     if (!hoveredUnit) {
       dom.targetSection.classList.add('hidden');
+      if (dom.duelVsRow) dom.duelVsRow.classList.add('hidden');
       return;
     }
 
@@ -5602,6 +5708,7 @@
       state.aoeTiles.has(tileKey(hoveredUnit.x, hoveredUnit.y));
 
     if (!isTargeting) {
+      if (dom.duelVsRow) dom.duelVsRow.classList.add('hidden');
       dom.forecastBox.classList.add('hidden');
       dom.forecastBox.classList.remove('lethal');
       dom.tgtHpPreview.classList.remove('lethal-preview');
@@ -5610,10 +5717,18 @@
 
     const spec = getActionSpec(state.activeUnit, state.pendingAction);
     if ((hoveredUnit.ko && spec.type !== 'revive') || (!hoveredUnit.ko && !hoveredUnit.downed && spec.type === 'revive')) {
+      if (dom.duelVsRow) dom.duelVsRow.classList.add('hidden');
       dom.forecastBox.classList.add('hidden');
       dom.forecastBox.classList.remove('lethal');
       dom.tgtHpPreview.classList.remove('lethal-preview');
       return;
+    }
+
+    if (dom.duelVsRow) {
+      const u = state.activeUnit;
+      const tgt = hoveredUnit;
+      dom.duelVsRow.innerHTML = `<div class="duel-side"><img class="duel-crest" src="${getJobCrestPath(u.job)}" alt="" /><span>${escapeHtml(u.name)}</span></div><span class="duel-vs-badge">VS</span><div class="duel-side"><span>${escapeHtml(tgt.name)}</span><img class="duel-crest" src="${getJobCrestPath(tgt.job)}" alt="" /></div>`;
+      dom.duelVsRow.classList.remove('hidden');
     }
 
     const prev = previewActionOnUnit(state.activeUnit, hoveredUnit, spec);
@@ -5649,15 +5764,34 @@
 
     dom.fcHit.textContent = `${prev.hit}% HIT`;
     dom.fcTags.classList.add('forecast-tags-row');
-    dom.fcTags.innerHTML = prev.tags
-      .map((t) => {
-        const isDownedVuln = t === 'DOWNED 1.5×';
-        const isWarn = isDownedVuln || t.includes('⚠') || t === 'LETHAL' || t.includes('UPHILL');
-        const isCombo = t.includes('MELT') || t.includes('STEAM') || t.includes('ARC') || t.includes('SHATTER');
-        const cls = isWarn ? 'ftag-warn danger' : isCombo ? 'ftag-combo' : 'ftag-buff';
-        return `<span class="fc-tag forecast-tag ${cls}${isDownedVuln ? ' downed-vuln' : ''}">${escapeHtml(t)}</span>`;
-      })
-      .join('');
+    const tagPills = prev.tags.map((t) => {
+      const isDownedVuln = t === 'DOWNED 1.5×';
+      const isHighGround = t.startsWith('HIGH ') || t.includes('HIGH GROUND');
+      const isKnockback =
+        t === 'PUSH' ||
+        t === 'PULL' ||
+        t === 'SLAM!' ||
+        t === 'FALL!' ||
+        t === 'BOOM!' ||
+        t.includes('KNOCKBACK') ||
+        t.includes('COLLISION') ||
+        t.includes('CLIFF');
+      const isWarn = isDownedVuln || t.includes('⚠') || t === 'LETHAL' || t.includes('UPHILL');
+      const isCombo = t.includes('MELT') || t.includes('STEAM') || t.includes('ARC') || t.includes('SHATTER');
+      const cls = isWarn ? 'ftag-warn danger' : isCombo ? 'ftag-combo' : 'ftag-buff';
+      const extraCls = [
+        isDownedVuln ? 'downed-vuln' : '',
+        isHighGround ? 'high-ground' : '',
+        isKnockback ? 'knockback-tag' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return `<span class="fc-tag forecast-tag ${cls}${extraCls ? ' ' + extraCls : ''}">${escapeHtml(t)}</span>`;
+    });
+    if (!prev.isHeal && hoveredUnit.team === 'enemy' && hoveredUnit.passive && ENEMY_PASSIVES[hoveredUnit.passive]) {
+      tagPills.push(`<span class="fc-tag counter-warn">⚠ ${escapeHtml(ENEMY_PASSIVES[hoveredUnit.passive].name)}</span>`);
+    }
+    dom.fcTags.innerHTML = tagPills.join('');
   }
 
   // ---------- 2.5D Pixel Renderer (640x360, 2x Crisp Sprites) ----------
@@ -6041,7 +6175,25 @@
     }
     const pulseAlpha = 0.38 + 0.14 * Math.sin(state.tick * 0.12);
 
-    if (state.moveTiles.has(k)) {
+    if (state.mode === 'formation' && state.formationTiles && state.formationTiles.length > 0) {
+      const isFormTile = state.formationTiles.some((ft) => ft.x === x && ft.y === y);
+      if (isFormTile) {
+        const formPulse = 0.34 + 0.16 * Math.sin(state.tick * 0.14);
+        fillQuad(quad, sx, sy, 0.06, `rgba(48, 126, 255, ${formPulse.toFixed(2)})`);
+        strokeQuad(quad, sx, sy, 0.06, '#76c4ff');
+        const selHero = state.formationSelectedId
+          ? state.units.find((u) => u.id === state.formationSelectedId && u.x === x && u.y === y)
+          : null;
+        if (selHero) {
+          const goldPulse = 0.72 + 0.28 * Math.sin(state.tick * 0.24);
+          fillQuad(quad, sx, sy, 0.05, `rgba(255, 224, 96, ${(0.22 + 0.14 * Math.sin(state.tick * 0.24)).toFixed(2)})`);
+          ctx.save();
+          ctx.lineWidth = 2;
+          strokeQuad(quad, sx, sy, 0.04, `rgba(255, 228, 107, ${goldPulse.toFixed(2)})`);
+          ctx.restore();
+        }
+      }
+    } else if (state.moveTiles.has(k)) {
       fillQuad(quad, sx, sy, 0.08, `rgba(62, 145, 255, ${pulseAlpha})`);
       strokeQuad(quad, sx, sy, 0.08, '#85c0ff');
     } else if (state.aoeTiles.has(k) && state.mode === 'target') {
@@ -6867,6 +7019,81 @@
           ctx.fillRect(Math.round(p1.sx - tw / 2), Math.round(p1.sy - 52), tw, 13);
           ctx.fillStyle = prev.tags.includes('LETHAL') ? '#ff6b78' : arcColor;
           ctx.fillText(badgeText, Math.round(p1.sx), Math.round(p1.sy - 42));
+
+          // Knockback / Pull Trajectory Arrow Preview
+          const isPushSpec = spec.id === 'shieldBash' || spec.id === 'auraBlast' || !!spec.knockback;
+          const isPullSpec = !isPushSpec && !!spec.pull && manhattan(u.x, u.y, hoveredUnit.x, hoveredUnit.y) > 1;
+          if ((isPushSpec || isPullSpec) && hoveredUnit !== u) {
+            const kbDist = isPushSpec ? (hasRelic('valkyrieFeather') && u.team === 'player' ? 2 : 1) : -1;
+            const kbPrev = computeKnockbackPreview(u, hoveredUnit, kbDist);
+            if (kbPrev) {
+              const s0 = tileToScreen(hoveredUnit.x, hoveredUnit.y, th);
+              const endTile = getTile(kbPrev.impactX, kbPrev.impactY);
+              const fallbackTile = getTile(kbPrev.destX, kbPrev.destY);
+              const endH = endTile ? endTile.height : fallbackTile ? fallbackTile.height : th;
+              const s1 = tileToScreen(kbPrev.impactX, kbPrev.impactY, endH);
+              const ax0 = s0.sx;
+              const ay0 = s0.sy - 6;
+              const ax1 = s1.sx;
+              const ay1 = s1.sy - 4;
+              const isCliff = kbPrev.collisionType === 'cliff';
+              const isSlam = kbPrev.collisionType === 'unit' || kbPrev.collisionType === 'wall' || kbPrev.collisionType === 'prop';
+              const arrowColor = isCliff ? '#ff4d94' : isSlam ? '#ffb347' : '#5ef2ff';
+              const ringColor = isCliff ? '#ff4d94' : isSlam ? '#ffe45e' : '#5ef2ff';
+              const kbLabel = isCliff
+                ? '☠ CLIFF'
+                : kbPrev.collisionType === 'prop'
+                ? '💥 BOOM'
+                : isSlam
+                ? '💥 SLAM'
+                : kbPrev.isPull
+                ? '🧲 PULL'
+                : '💨 PUSH';
+
+              ctx.save();
+              ctx.strokeStyle = arrowColor;
+              ctx.lineWidth = 2;
+              ctx.setLineDash([4, 3]);
+              ctx.lineDashOffset = -(state.tick * 0.65);
+              ctx.beginPath();
+              ctx.moveTo(ax0, ay0);
+              ctx.lineTo(ax1, ay1);
+              ctx.stroke();
+              ctx.setLineDash([]);
+
+              // Crisp arrowhead at landing/impact point
+              const ang = Math.atan2(ay1 - ay0, ax1 - ax0);
+              const headLen = 6;
+              ctx.fillStyle = arrowColor;
+              ctx.beginPath();
+              ctx.moveTo(ax1, ay1);
+              ctx.lineTo(ax1 - headLen * Math.cos(ang - 0.52), ay1 - headLen * Math.sin(ang - 0.52));
+              ctx.lineTo(ax1 - headLen * Math.cos(ang + 0.52), ay1 - headLen * Math.sin(ang + 0.52));
+              ctx.closePath();
+              ctx.fill();
+
+              // Pulsing impact ring
+              const kbPulse = 0.5 + 0.5 * Math.sin(state.tick * 0.22);
+              ctx.strokeStyle = ringColor;
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.ellipse(s1.sx, s1.sy, 10 + kbPulse * 3, 5 + kbPulse * 1.5, 0, 0, Math.PI * 2);
+              ctx.stroke();
+
+              // Impact label pill
+              ctx.font = 'bold 9px monospace';
+              ctx.textAlign = 'center';
+              const ltw = ctx.measureText(kbLabel).width + 8;
+              ctx.fillStyle = 'rgba(10, 14, 28, 0.92)';
+              ctx.fillRect(Math.round(s1.sx - ltw / 2), Math.round(s1.sy - 21), ltw, 12);
+              ctx.strokeStyle = ringColor;
+              ctx.lineWidth = 1;
+              ctx.strokeRect(Math.round(s1.sx - ltw / 2) + 0.5, Math.round(s1.sy - 21) + 0.5, ltw - 1, 11);
+              ctx.fillStyle = ringColor;
+              ctx.fillText(kbLabel, Math.round(s1.sx), Math.round(s1.sy - 12));
+              ctx.restore();
+            }
+          }
         }
       }
     }
@@ -9658,6 +9885,83 @@
       }
       if (!state.stage || ['animating', 'ai', 'ended'].includes(state.mode)) return;
 
+      if (state.mode === 'formation') {
+        const isFormTile = state.formationTiles.some((ft) => ft.x === x && ft.y === y);
+        const clickedUnit = getUnitAt(x, y, false);
+        const isPlayerHero = !!(clickedUnit && clickedUnit.team === 'player' && !clickedUnit.isFamiliar && !clickedUnit.ko);
+        if (!isFormTile && !isPlayerHero) {
+          SFX.cancel();
+          return;
+        }
+        const animateUnitSlide = (unit, fromX, fromY, toX, toY) => {
+          const startT = performance.now();
+          const slideMs = 150;
+          const step = (now) => {
+            const p = Math.min(1, (now - startT) / slideMs);
+            const ease = 1 - (1 - p) * (1 - p);
+            unit.drawX = fromX + (toX - fromX) * ease;
+            unit.drawY = fromY + (toY - fromY) * ease;
+            if (p < 1 && state.stage) requestAnimationFrame(step);
+            else {
+              unit.drawX = unit.x;
+              unit.drawY = unit.y;
+            }
+          };
+          requestAnimationFrame(step);
+        };
+        if (!state.formationSelectedId) {
+          if (isPlayerHero) {
+            state.formationSelectedId = clickedUnit.id;
+            SFX.cursor();
+          } else {
+            SFX.cancel();
+          }
+          return;
+        }
+        const sel = state.units.find((u) => u.id === state.formationSelectedId && !u.ko && !u.crystallized);
+        if (!sel) {
+          state.formationSelectedId = null;
+          return;
+        }
+        if (isPlayerHero && clickedUnit.id === sel.id) {
+          state.formationSelectedId = null;
+          SFX.cancel();
+          return;
+        }
+        if (isPlayerHero) {
+          const ax = sel.x;
+          const ay = sel.y;
+          const bx = clickedUnit.x;
+          const by = clickedUnit.y;
+          sel.x = bx;
+          sel.y = by;
+          clickedUnit.x = ax;
+          clickedUnit.y = ay;
+          animateUnitSlide(sel, ax, ay, bx, by);
+          animateUnitSlide(clickedUnit, bx, by, ax, ay);
+          state.formationSelectedId = null;
+          SFX.confirm();
+          spawnPopup(sel, 'SWAPPED!', '#5ef2ff', -12);
+          spawnPopup(clickedUnit, 'SWAPPED!', '#ffe46b', -12);
+          refreshEnemyIntents();
+          updateForecastCard();
+          return;
+        }
+        if (isFormTile) {
+          const ax = sel.x;
+          const ay = sel.y;
+          sel.x = x;
+          sel.y = y;
+          animateUnitSlide(sel, ax, ay, x, y);
+          state.formationSelectedId = null;
+          SFX.confirm();
+          spawnPopup(sel, 'SWAPPED!', '#5ef2ff', -12);
+          refreshEnemyIntents();
+          updateForecastCard();
+        }
+        return;
+      }
+
       if (state.mode === 'move') {
         const k = tileKey(x, y);
         if (!state.moveTiles.has(k)) {
@@ -9706,6 +10010,11 @@
     if (state.partyModal.open) {
       SFX.cancel();
       closePartyModal();
+      return;
+    }
+    if (state.mode === 'formation' && state.formationSelectedId) {
+      SFX.cancel();
+      state.formationSelectedId = null;
       return;
     }
     if (state.mode === 'move' || state.mode === 'target' || state.mode === 'facing') {
@@ -9953,7 +10262,10 @@
     } else if (e.key === 'Escape') {
       handleCancel();
     } else if (e.key === 'Enter' || e.key === ' ') {
-      if (state.mode === 'facing' && state.activeUnit) {
+      if (state.mode === 'formation') {
+        e.preventDefault();
+        finishFormationAndBegin();
+      } else if (state.mode === 'facing' && state.activeUnit) {
         e.preventDefault();
         finishPlayerTurnWithFacing(state.activeUnit.facing);
       } else if (state.mode === 'move' || state.mode === 'target') {
@@ -10637,6 +10949,11 @@
       state.underpeakDepth = 0;
       dom.titleOverlay.classList.remove('hidden');
       refreshHubUI();
+    });
+  }
+  if (dom.btnBeginBattle) {
+    dom.btnBeginBattle.addEventListener('click', () => {
+      finishFormationAndBegin();
     });
   }
   dom.btnCloseHelp.addEventListener('click', () => { SFX.confirm(); dom.helpOverlay.classList.add('hidden'); });

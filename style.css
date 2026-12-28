@@ -10564,3 +10564,153 @@ button:disabled {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   Wave 2B — Pre-Battle Hero Formation Bar & Duel Forecast Header
+   ========================================================================== */
+#formation-bar {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 38;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  background: linear-gradient(180deg, rgba(19, 33, 54, 0.96), rgba(12, 22, 38, 0.98));
+  border: 2px solid #c99a49;
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 224, 150, 0.25);
+  max-width: 94vw;
+}
+
+#formation-bar.hidden,
+#duel-vs-row.hidden {
+  display: none;
+}
+
+.formation-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.formation-eyebrow {
+  font-family: 'Cinzel', var(--font-display);
+  color: #ffd875;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.formation-hint {
+  font-size: 12px;
+  color: #e9dec6;
+  line-height: 1.3;
+}
+
+.formation-hint b {
+  color: #ffd875;
+}
+
+.formation-begin-btn {
+  background: linear-gradient(180deg, #9b2e28 0%, #7c2420 60%, #611815 100%);
+  border: 1.5px solid #ffd875;
+  color: #fff8e6;
+  font-family: var(--font-display);
+  font-weight: 800;
+  padding: 9px 18px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(124, 36, 32, 0.55);
+  cursor: pointer;
+}
+
+.formation-begin-btn:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 6px 18px rgba(155, 46, 40, 0.72), 0 0 12px rgba(255, 216, 117, 0.35);
+}
+
+/* Duel Forecast Header (#duel-vs-row) */
+#duel-vs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(38, 76, 130, 0.45) 0%, rgba(19, 33, 54, 0.7) 50%, rgba(138, 36, 36, 0.45) 100%);
+  border: 1px solid rgba(214, 182, 114, 0.4);
+  font-size: 11px;
+}
+
+.duel-side {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 700;
+  color: #fff5df;
+}
+
+.duel-crest {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.duel-vs-badge {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: #ffd875;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(124, 36, 32, 0.85);
+  border: 1px solid #d6a446;
+  flex-shrink: 0;
+}
+
+/* Tactical Forecast Pill Variants */
+.fc-tag.counter-warn {
+  background: rgba(185, 58, 38, 0.25);
+  border-color: #ff7b54;
+  color: #ffd0bf;
+}
+
+.fc-tag.knockback-tag {
+  background: rgba(0, 190, 230, 0.18);
+  border-color: #4dd8ff;
+  color: #c7f4ff;
+}
+
+.fc-tag.high-ground {
+  background: rgba(79, 168, 96, 0.22);
+  border-color: #6ee790;
+  color: #d1ffe0;
+}
+
+@media (max-width: 760px) {
+  #formation-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 12px;
+    bottom: 12px;
+    text-align: center;
+  }
+
+  .formation-hint {
+    font-size: 11px;
+  }
+
+  .formation-begin-btn {
+    width: 100%;
+    padding: 8px 14px;
+    font-size: 12px;
+  }
+}
