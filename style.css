@@ -10714,3 +10714,102 @@ button:disabled {
     font-size: 12px;
   }
 }
+
+/* ==========================================================================
+   Wave 3 — Rimeglass Crystal-Lock Visual Styling
+   ========================================================================== */
+.crystal-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, rgba(22, 68, 118, 0.92), rgba(12, 36, 68, 0.96));
+  border: 1px solid #66d9ff;
+  color: #d6f6ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.45px;
+  line-height: 1.25;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(77, 216, 255, 0.35);
+}
+
+.run-party-pill.is-crystal-locked,
+.run-party-chip.is-crystal-locked,
+.roster-item.is-crystal-locked,
+.roster-card.is-crystal-locked {
+  border-color: #66d9ff !important;
+  background: linear-gradient(180deg, rgba(16, 44, 78, 0.85), rgba(11, 27, 48, 0.92)) !important;
+  box-shadow: inset 0 0 12px rgba(77, 216, 255, 0.16), 0 0 10px rgba(77, 216, 255, 0.22);
+}
+
+.run-party-pill.is-crystal-locked img,
+.run-party-chip.is-crystal-locked img,
+.roster-item.is-crystal-locked img,
+.roster-card.is-crystal-locked img {
+  filter: saturate(0.35) brightness(0.85) drop-shadow(0 0 6px rgba(102, 217, 255, 0.55));
+}
+
+.wr-hero-stage.is-crystal-locked {
+  border-color: #66d9ff;
+  box-shadow: inset 0 0 28px rgba(77, 216, 255, 0.2), 0 0 16px rgba(77, 216, 255, 0.18);
+}
+
+.wr-crystal-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(18, 52, 92, 0.92) 0%, rgba(12, 32, 60, 0.95) 100%);
+  border: 1px solid #66d9ff;
+  color: #dff8ff;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  box-shadow: inset 0 1px 0 rgba(180, 240, 255, 0.22), 0 0 14px rgba(77, 216, 255, 0.24);
+}
+
+.wr-crystal-banner strong {
+  color: #8be8ff;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+
+.thaw-rescue-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #1b5c8a 0%, #123b5c 100%);
+  border: 1.5px solid #7ce3ff;
+  color: #eefcff;
+  font-weight: 800;
+  letter-spacing: 0.35px;
+  box-shadow: 0 4px 14px rgba(77, 216, 255, 0.32);
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.thaw-rescue-cta:hover:not(:disabled) {
+  background: linear-gradient(180deg, #2574a8 0%, #1b4d74 58%, #3c4e48 100%);
+  border-color: #ffd875;
+  color: #fffbe8;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(77, 216, 255, 0.42), 0 0 14px rgba(255, 216, 117, 0.38);
+}
+
+.thaw-rescue-cta:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.thaw-rescue-cta:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  box-shadow: none;
+}

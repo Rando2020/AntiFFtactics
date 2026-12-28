@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cairnbound-v14-wave2b-formation-duel';
+const CACHE_NAME = 'cairnbound-v15-wave3-crystal-lock';
 
 const PRECACHE_URLS = [
   './',

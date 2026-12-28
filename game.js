@@ -2125,6 +2125,27 @@
     });
   }
 
+  function getCrystalLockedHeroes() {
+    if (!campaign || !Array.isArray(campaign.roster)) return [];
+    return campaign.roster.filter((h) => h.crystalLocked);
+  }
+
+  function thawCrystalLockedHeroes(hpRatio = 0.5, singleHeroId = null) {
+    if (!campaign || !Array.isArray(campaign.roster)) return [];
+    const thawed = [];
+    for (const h of campaign.roster) {
+      if (h.crystalLocked && (!singleHeroId || h.id === singleHeroId)) {
+        h.crystalLocked = false;
+        h.hpPersist = Math.max(1, Math.ceil(computeHeroStats(h).hp * hpRatio));
+        thawed.push(h);
+      }
+    }
+    if (campaign.runActive) {
+      MetaSystem.saveActiveRun(campaign);
+    }
+    return thawed;
+  }
+
   function loadStage(index, isElite = false, customStage = null) {
     state.isFxLab = false;
     state.isTutorial = customStage === TUTORIAL_STAGE;
@@ -2159,9 +2180,21 @@
 
     const maxEnergyBase = state.isTutorial ? 3 : campaign.runActive ? (campaign.baseEnergy || 2) : 3;
     const maxEnergy = maxEnergyBase + (!state.isTutorial && hasRelic('rootCrown') ? 1 : 0);
-    const activeRoster = state.isTutorial
-      ? [campaign.roster[0], campaign.roster[2]].filter(Boolean)
-      : campaign.roster;
+    let emergencyThawLog = null;
+    let activeRoster;
+    if (state.isTutorial) {
+      activeRoster = [campaign.roster[0], campaign.roster[2]].filter(Boolean);
+    } else if (campaign.runActive && !state.isFxLab) {
+      activeRoster = campaign.roster.filter((h) => !h.crystalLocked);
+      if (activeRoster.length === 0 && campaign.roster.length > 0) {
+        const firstHero = campaign.roster[0];
+        thawCrystalLockedHeroes(0.25, firstHero.id);
+        activeRoster = [firstHero];
+        emergencyThawLog = `❄ Emergency Hearth Spark thawed ${firstHero.name} at 25% HP!`;
+      }
+    } else {
+      activeRoster = campaign.roster;
+    }
     const players = activeRoster.map((hero, idx) => {
       const pu = createBattleUnitFromHero(
         hero,
@@ -2290,6 +2323,7 @@
     }
 
     addLog(`${state.stage.title} — ${state.stage.subtitle}`, 'system');
+    if (emergencyThawLog) addLog(emergencyThawLog, 'system');
     if (state.isTutorial) updateTutorialBanner();
     refreshEnemyIntents();
     const banter = !state.isTutorial && STAGE_BANTER[state.stage.id];
@@ -2425,13 +2459,28 @@
     syncTacticalViewUI();
     hideBattleControls();
 
-    // Persist HP during Roguelike Run
+    // Persist HP & Crystal-Lock during Roguelike Run
     if (campaign.runActive) {
+      let lockedAny = false;
       state.units.forEach((u) => {
         if (u.heroRef) {
-          u.heroRef.hpPersist = u.ko ? 1 : u.downed ? Math.max(1, Math.ceil(u.maxHp * 0.25)) : u.hp;
+          if (u.team === 'player' && !u.isFamiliar && u.crystallized) {
+            const rosterHero = campaign.roster.find((h) => h.id === u.heroRef.id) || u.heroRef;
+            const wasLocked = !!rosterHero.crystalLocked;
+            rosterHero.crystalLocked = true;
+            rosterHero.hpPersist = 0;
+            lockedAny = true;
+            if (!wasLocked) {
+              addLog(`❄ ${rosterHero.name} was sealed in Rimeglass! Thaw them at a Hearth Shrine, Trail Event (?), or Outfitter.`, 'system');
+            }
+          } else {
+            u.heroRef.hpPersist = u.ko ? 1 : u.downed ? Math.max(1, Math.ceil(u.maxHp * 0.25)) : u.hp;
+          }
         }
       });
+      if (lockedAny) {
+        MetaSystem.saveActiveRun(campaign);
+      }
     }
 
     if (victory) {
@@ -2638,6 +2687,13 @@
           }
           spawnPopup(u, `★ ${rarity.toUpperCase()} CRYSTAL!`, rarity === 'legendary' ? '#fbbf24' : rarity === 'epic' ? '#c084fc' : '#38bdf8', -16);
           addLog(`★ ${u.name} crystallized into a ${rarity.toUpperCase()} Rimeglass Crystal!`, 'system');
+          if (campaign.runActive && u.team === 'player' && !u.isFamiliar && u.heroRef) {
+            const rosterHero = campaign.roster.find((h) => h.id === u.heroRef.id) || u.heroRef;
+            rosterHero.crystalLocked = true;
+            rosterHero.hpPersist = 0;
+            addLog(`❄ ${rosterHero.name} was sealed in Rimeglass! Thaw them at a Hearth Shrine, Trail Event (?), or Outfitter.`, 'system');
+            MetaSystem.saveActiveRun(campaign);
+          }
         }
       }
     }
@@ -7192,6 +7248,9 @@
     const startEnergy = hasShrineUpgrade('thirdEnergy') ? 3 : 2;
     campaign = createDefaultCampaign({ seed, isDaily, mutator, ascension, baseEnergy: startEnergy, isRun: true });
     carryHubHeroLoadouts(prevCampaign, campaign);
+    campaign.roster.forEach((h) => {
+      h.crystalLocked = false;
+    });
     if (hasShrineUpgrade('hearthProvisions')) {
       campaign.bag.hearthDraught = (campaign.bag.hearthDraught || 0) + 1;
       campaign.bag.rimeflask = (campaign.bag.rimeflask || 0) + 1;
@@ -7334,11 +7393,16 @@
       .map((h) => {
         const maxHp = computeHeroStats(h).hp;
         const curHp = h.hpPersist ?? maxHp;
-        const lowCls = curHp <= Math.round(maxHp * 0.35) ? ' low-hp' : '';
-        return `<div class="run-party-chip${lowCls}">
+        const isLocked = !!h.crystalLocked;
+        const lowCls = !isLocked && curHp <= Math.round(maxHp * 0.35) ? ' low-hp' : '';
+        const lockCls = isLocked ? ' is-crystal-locked' : '';
+        const statusHtml = isLocked
+          ? '<span class="crystal-lock-badge">❄ CRYSTALLIZED</span>'
+          : `<span>HP ${curHp} / ${maxHp}</span>`;
+        return `<div class="run-party-chip${lowCls}${lockCls}">
           <img class="run-party-crest" src="${getJobCrestPath(h.job)}" alt="" />
           <strong>${escapeHtml(h.name)}</strong>
-          <span>HP ${curHp} / ${maxHp}</span>
+          ${statusHtml}
         </div>`;
       })
       .join('')}</div>`;
@@ -7580,6 +7644,11 @@
 
   function renderMysteryEventNode() {
     const ev = MYSTERY_EVENTS[Math.floor(rand() * MYSTERY_EVENTS.length)];
+    const lockedHeroes = getCrystalLockedHeroes();
+    const lockedNames = lockedHeroes.map((h) => h.name).join(', ');
+    const thawOptionHtml = lockedHeroes.length
+      ? `<button class="secondary-btn thaw-rescue-cta" data-ev-opt="thawSeal">❄ Shatter the Rimeglass Seal — Free ${escapeHtml(lockedNames)} (${campaign.gil >= 15 ? '-15 Ag' : 'Free'})</button>`
+      : '';
     dom.runNodePanel.innerHTML = `
       ${renderRunPartyStrip()}
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">
@@ -7596,6 +7665,7 @@
             (opt) => `<button class="${opt.style === 'primary' ? 'primary-btn' : 'secondary-btn'}" data-ev-opt="${opt.id}">${escapeHtml(opt.label)}</button>`
           )
           .join('')}
+        ${thawOptionHtml}
       </div>
     `;
 
@@ -7619,6 +7689,7 @@
           outcome = 'Mikkel wedges three cold Oathstones free (+30 ◈ Oathstones)!';
         } else if (oid === 'takeRelic') {
           campaign.roster.forEach((h) => {
+            if (h.crystalLocked) return;
             const maxHp = computeHeroStats(h).hp;
             h.hpPersist = Math.max(10, (h.hpPersist ?? maxHp) - 18);
           });
@@ -7655,7 +7726,7 @@
           outcome = 'Traded 1 basic card for +75 Hacksilver!';
         } else if (oid === 'fullHeal') {
           campaign.roster.forEach((h) => {
-            h.hpPersist = computeHeroStats(h).hp;
+            if (!h.crystalLocked) h.hpPersist = computeHeroStats(h).hp;
             h.jp += 25;
           });
           SFX.heal();
@@ -7668,6 +7739,14 @@
           refreshHubUI();
           SFX.shardGain();
           outcome = 'Filled +2 Honey Meads, +2 Pine Tonics & +20 ◈ Oathstones!';
+        } else if (oid === 'thawSeal') {
+          const paid = campaign.gil >= 15 ? 15 : 0;
+          campaign.gil -= paid;
+          const thawed = thawCrystalLockedHeroes(0.5);
+          const names = thawed.map((h) => h.name).join(', ') || lockedNames;
+          SFX.victory();
+          addLog(`❄ Shattered the Rimeglass Seal! ${names} thawed at 50% HP.`, 'system');
+          outcome = `Shattered the Rimeglass Seal${paid > 0 ? ' (-15 Ag)' : ''}! ${names} rejoined the warband at 50% HP!`;
         }
 
         dom.runNodePanel.innerHTML = `
@@ -7708,11 +7787,15 @@
           })
           .join('');
 
-    const fallenHeroes = campaign.roster.filter((h) => h.hpPersist !== null && h.hpPersist <= 1);
+    const lockedHeroes = getCrystalLockedHeroes();
+    const fallenHeroes = campaign.roster.filter((h) => !h.crystalLocked && h.hpPersist !== null && h.hpPersist <= 1);
     const bagRoom = getBagCapacity() - getBagCount();
     const restockBtnHtml = `<button id="btn-shrine-restock" class="secondary-btn" ${bagRoom <= 0 ? 'disabled' : ''}>🔥 Restock Party Pack (+1 Hearth Draught &amp; +1 Rimeflask • Bag ${getBagCount()}/${getBagCapacity()})</button>`;
     const rekindleBtnHtml = fallenHeroes.length
       ? `<button id="btn-shrine-rekindle" class="secondary-btn" style="border-color:#7ce8ff;color:#8bf7ff;">✦ Re-kindle Fallen (${fallenHeroes.map((h) => h.name).join(', ')} → 65% HP)</button>`
+      : '';
+    const shrineThawHtml = lockedHeroes.length
+      ? `<button id="btn-shrine-thaw" class="secondary-btn thaw-rescue-cta">❄ Hearth Thaw: Restores Crystallized Heroes (${escapeHtml(lockedHeroes.map((h) => h.name).join(', '))} → 60% HP)</button>`
       : '';
 
     dom.runNodePanel.innerHTML = `
@@ -7722,11 +7805,21 @@
       <div style="margin-bottom:10px;">${heroRows}</div>
       <div style="margin-bottom:10px;">${upgButtons}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${shrineThawHtml}
         ${restockBtnHtml}
         ${rekindleBtnHtml}
         <button id="btn-shrine-heal" class="primary-btn">Rest &amp; Advance →</button>
       </div>
     `;
+
+    const shrineThawBtn = document.getElementById('btn-shrine-thaw');
+    if (shrineThawBtn) {
+      shrineThawBtn.addEventListener('click', () => {
+        thawCrystalLockedHeroes(0.6);
+        SFX.victory();
+        renderShrineNode();
+      });
+    }
 
     const restockBtn = document.getElementById('btn-shrine-restock');
     if (restockBtn) {
@@ -7769,8 +7862,14 @@
     });
 
     document.getElementById('btn-shrine-heal').addEventListener('click', () => {
+      const lockedIds = new Set(getCrystalLockedHeroes().map((h) => h.id));
+      if (lockedIds.size > 0) {
+        thawCrystalLockedHeroes(0.6);
+      }
       campaign.roster.forEach((h) => {
-        h.hpPersist = computeHeroStats(h).hp;
+        if (!lockedIds.has(h.id)) {
+          h.hpPersist = computeHeroStats(h).hp;
+        }
         h.jp += 20;
       });
       state.shrineUpgradedNode = false;
@@ -7781,6 +7880,14 @@
   }
 
   function renderShopNode() {
+    const lockedHeroes = getCrystalLockedHeroes();
+    const thawDraughtHtml = lockedHeroes.length
+      ? `<div style="margin-bottom:10px;">
+          <button id="btn-shop-thaw" class="secondary-btn thaw-rescue-cta" ${campaign.gil < 45 ? 'disabled' : ''}>
+            ❄ Rimeglass Thaw Draught (45 Ag) — Thaw ${escapeHtml(lockedHeroes.map((h) => h.name).join(', '))} at 55% HP
+          </button>
+        </div>`
+      : '';
     const buyItemBtns = Object.values(ITEM_CATALOG)
       .map(
         (it) => `
@@ -7794,6 +7901,7 @@
       ${renderRunPartyStrip()}
       <h3 style="color:var(--fft-accent);margin-top:0;">⛺ Mountain Outfitter — ${campaign.gil} Hacksilver</h3>
       <p>Stock up on flasks, upgrade a hero card (+), or remove a basic card to tighten merges.</p>
+      ${thawDraughtHtml}
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">${buyItemBtns}</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
         ${campaign.roster
@@ -7820,6 +7928,17 @@
       </div>
       <button id="btn-shop-leave" class="primary-btn">March to Mount Varde Summit →</button>
     `;
+
+    const shopThawBtn = document.getElementById('btn-shop-thaw');
+    if (shopThawBtn) {
+      shopThawBtn.addEventListener('click', () => {
+        if (campaign.gil < 45 || getCrystalLockedHeroes().length === 0) return;
+        campaign.gil -= 45;
+        thawCrystalLockedHeroes(0.55);
+        SFX.victory();
+        renderShopNode();
+      });
+    }
 
     dom.runNodePanel.querySelectorAll('button[data-buy-item]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -8566,8 +8685,13 @@
         ? `${passiveBox}<div class="intent-readout">INTENT: <b>${escapeHtml(ent.intent.skillName)}</b> → ${escapeHtml(ent.intent.targetName)}</div>`
         : passiveBox;
 
+    const isCrystalLocked = !!(hero && hero.crystalLocked);
+    const crystalBannerHtml = isCrystalLocked
+      ? `<div class="wr-crystal-banner"><span class="crystal-lock-badge">❄ CRYSTAL-LOCKED</span><span>Unavailable in battle until thawed at a Hearth Shrine, Trail Event (?), or Outfitter.</span></div>`
+      : '';
+
     return `
-      <aside class="wr-hero-stage">
+      <aside class="wr-hero-stage${isCrystalLocked ? ' is-crystal-locked' : ''}">
         <div class="wr-hero-head">
           <div class="wr-hero-identity">
             <h3 class="wr-hero-name">${escapeHtml(ent.name)}</h3>
@@ -8579,6 +8703,7 @@
           </div>
           <div class="wr-hero-rn">${escapeHtml(renownBadge)}</div>
         </div>
+        ${crystalBannerHtml}
         <div class="wr-pedestal-stage">
           <img class="wr-pedestal-img" src="./assets/ui/char_pedestal.png" alt="" />
           <canvas class="wr-hero-sprite-canvas" width="112" height="112"></canvas>
@@ -8670,15 +8795,19 @@
     dom.partyRosterList.innerHTML = entities
       .map((ent) => {
         const isHero = !inBattle || !!ent.heroRef;
+        const heroObj = inBattle ? ent.heroRef : ent;
+        const isLocked = !!(heroObj && heroObj.crystalLocked);
         const jobName = inBattle ? ent.jobTitle : JOBS[ent.job].name;
         const teamCls = inBattle && ent.team === 'enemy' ? 'enemy' : '';
         const selCls = ent.id === state.partyModal.selectedId ? 'selected' : '';
+        const lockCls = isLocked ? 'is-crystal-locked' : '';
         return `
-          <button class="roster-card ${teamCls} ${selCls}" data-eid="${ent.id}">
+          <button class="roster-card ${teamCls} ${selCls} ${lockCls}" data-eid="${ent.id}">
             ${renderPortraitImg(ent, ent.job, '', ent.name)}
             <div class="roster-meta">
               <strong>${escapeHtml(ent.name)}${isHero ? '' : ' (Enemy)'}</strong>
               <span>${escapeHtml(jobName)}</span>
+              ${isLocked ? '<span class="crystal-lock-badge">❄ LOCKED</span>' : ''}
             </div>
           </button>`;
       })
@@ -10365,6 +10494,9 @@
       campaign.relics = [corruptedPool[Math.floor(Math.random() * corruptedPool.length)]];
     }
     campaign.runActive = false;
+    campaign.roster.forEach((h) => {
+      h.crystalLocked = false;
+    });
     state.underpeakDepth = 1;
     dom.titleOverlay.classList.add('hidden');
     loadUnderpeakDepth(1);
@@ -10413,6 +10545,9 @@
     const prevCampaign = campaign;
     campaign = createDefaultCampaign({ baseEnergy: 3 });
     carryHubHeroLoadouts(prevCampaign, campaign);
+    campaign.roster.forEach((h) => {
+      h.crystalLocked = false;
+    });
     campaign.runActive = false;
     loadStage(0, false, TUTORIAL_STAGE);
   }
@@ -10875,6 +11010,9 @@
       const prevCampaign = campaign;
       campaign = createDefaultCampaign({ baseEnergy: 3 });
       carryHubHeroLoadouts(prevCampaign, campaign);
+      campaign.roster.forEach((h) => {
+        h.crystalLocked = false;
+      });
       campaign.runActive = false;
       state.underpeakDepth = 0;
       seenStoryStages.add('trialArena');
@@ -10961,6 +11099,9 @@
   document.querySelectorAll('.stage-btn[data-stage]').forEach((btn) => {
     btn.addEventListener('click', () => {
       campaign.runActive = false;
+      campaign.roster.forEach((h) => {
+        h.crystalLocked = false;
+      });
       state.underpeakDepth = 0;
       SFX.confirm();
       loadStage(Number(btn.dataset.stage), false);
