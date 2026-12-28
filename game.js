@@ -5641,6 +5641,12 @@
       }
     }
 
+    const animated = window.Sprites.battlePose?.(u, screenDir, state.speedMult);
+    if (animated) {
+      pose = animated.pose;
+      flipX = animated.flipX;
+    }
+
     // Reactive 1px silhouette outline (target crimson / active gold / hovered cyan)
     let outlineColor = null;
     if (!u.ko) {
